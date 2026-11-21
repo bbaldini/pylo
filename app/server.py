@@ -27,12 +27,13 @@ def data_dir():
         base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
     else:
         base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
-    new, old = os.path.join(base, "TurniMedicinaD"), os.path.join(base, "TurniMedicinaA")
-    if not os.path.exists(new) and os.path.exists(old):       # vecchio nome della cartella dati
-        try:
-            os.rename(old, new)
-        except OSError:
-            return old
+    new = os.path.join(base, "Pylo")
+    for old in (os.path.join(base, "TurniMedicinaD"), os.path.join(base, "TurniMedicinaA")):   # vecchi nomi della cartella dati
+        if not os.path.exists(new) and os.path.exists(old):
+            try:
+                os.rename(old, new)
+            except OSError:
+                return old
     return new
 
 
@@ -137,6 +138,10 @@ class App:
                 return s.import_history(b["name"], base64.b64decode(b["b64"]), b.get("target", "turni"))
             if path == "/api/extra":
                 return s.set_extra(b["doc"], b["date"], b.get("type", "N"), b.get("place", ""), b.get("remove", False))
+            if path == "/api/activity-type":
+                return s.upsert_activity_type(b)
+            if path == "/api/activity-type/delete":
+                s.delete_activity_type(b["id"]); return {"ok": True}
             if path == "/api/activity":
                 s.set_activity(b["doc"], b["date"], b.get("activity")); return {"ok": True}
             if path == "/api/grid":

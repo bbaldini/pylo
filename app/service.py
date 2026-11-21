@@ -189,6 +189,41 @@ class Service:
                 row.pop("_att", None)
             self.store.save()
 
+    # ------------------------------------------------------------ elenco delle attività (mattine 8-14)
+    def upsert_activity_type(self, item):
+        name = (item.get("name") or "").strip()
+        if not name:
+            raise ValueError("Serve il nome dell'attività")
+        with self.store.lock:
+            lst = self.data["settings"].setdefault("activities", [])
+            ex = next((a for a in lst if a["id"] == item.get("id")), None)
+            if any(a["name"].lower() == name.lower() and a is not ex for a in lst):
+                raise ValueError("Esiste già un'attività con questo nome")
+            if ex:
+                old = ex["name"]
+                ex.update(name=name, hours=float(item.get("hours") or ex.get("hours") or 6), time=item.get("time") or ex.get("time") or "8-14")
+                if old != name:                       # rinomina anche dove era già assegnata
+                    for row in self.data["assignments"].values():
+                        for k, v_ in list((row.get("_att") or {}).items()):
+                            if v_ == old:
+                                row["_att"][k] = name
+                    for doc in self.data["doctors"]:
+                        imp = doc["rules"].get("impegniFissi") or {}
+                        for k, v_ in list(imp.items()):
+                            if v_ == old:
+                                imp[k] = name
+            else:
+                ex = {"id": core.new_id(), "name": name, "time": item.get("time") or "8-14", "hours": float(item.get("hours") or 6)}
+                lst.append(ex)
+            self.store.save()
+            return ex
+
+    def delete_activity_type(self, aid):
+        with self.store.lock:
+            lst = self.data["settings"].setdefault("activities", [])
+            self.data["settings"]["activities"] = [a for a in lst if a["id"] != aid]
+            self.store.save()
+
     # ------------------------------------------------------------ medici
     def upsert_doctor(self, doc):
         with self.store.lock:
@@ -449,7 +484,7 @@ class Service:
                 "historyFiles": d["historyFiles"], "absences": d["absences"], "desiderata": d["desiderata"],
                 "settings": s, "undo": [u["label"] for u in d["undo"]][-5:], "grid": d["grid"],
                 "slotLabel": core.SLOT_LABEL, "slotShort": core.SLOT_SHORT, "slotTime": core.SLOT_TIME, "restLabel": core.REST_LABEL,
-                "activities": core.ACTIVITIES,
+                "activities": [a["name"] for a in d["settings"].get("activities") or core.DEFAULT_ACTIVITIES],
                 "rulloCount": {c: {doc: len(v) for doc, v in per.items()} for c, per in d.get("rullo", {}).items()},
                 "dataDir": self.dir}
 

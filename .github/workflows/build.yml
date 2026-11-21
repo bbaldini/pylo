@@ -19,24 +19,24 @@ jobs:
           python-version: "3.12"
       - name: Dipendenze
         run: python -m pip install -r requirements.txt pyinstaller
-      - name: Compila TurniMedicinaD.exe
+      - name: Compila Pylo.exe
         run: >
-          pyinstaller --noconfirm --clean --onefile --windowed --name TurniMedicinaD
+          pyinstaller --noconfirm --clean --onefile --windowed --name Pylo
           --icon app/static/icon.ico --paths app --add-data "app/static;static"
           --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io
           --collect-submodules anthropic --collect-submodules webview app/main.py
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/TurniMedicinaD.exe
+          path: dist/Pylo.exe
 
   mac:
     strategy:
       matrix:
         include:
-          - runner: macos-14      # Apple Silicon (M1, M2, M3, M4)
+          - runner: macos-15        # Apple Silicon (M1, M2, M3, M4)
             arch: apple-silicon
-          - runner: macos-13      # Intel
+          - runner: macos-15-intel  # Intel
             arch: intel
     runs-on: ${{ matrix.runner }}
     steps:
@@ -46,19 +46,19 @@ jobs:
           python-version: "3.12"
       - name: Dipendenze
         run: python -m pip install -r requirements.txt pyinstaller pillow
-      - name: Compila "Turni Medicina D.app"
+      - name: Compila "Pylo.app"
         run: >
-          pyinstaller --noconfirm --clean --windowed --name "Turni Medicina D"
-          --icon app/static/icon.png --osx-bundle-identifier it.medicinad.turni
+          pyinstaller --noconfirm --clean --windowed --name "Pylo"
+          --icon app/static/icon.png --osx-bundle-identifier it.medicinad.pylo
           --paths app --add-data "app/static:static"
           --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io
           --collect-submodules anthropic --collect-submodules webview app/main.py
       - name: Comprimi
-        run: ditto -c -k --keepParent "dist/Turni Medicina D.app" "TurniMedicinaD-mac-${{ matrix.arch }}.zip"
+        run: ditto -c -k --keepParent "dist/Pylo.app" "Pylo-mac-${{ matrix.arch }}.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: mac-${{ matrix.arch }}
-          path: TurniMedicinaD-mac-${{ matrix.arch }}.zip
+          path: Pylo-mac-${{ matrix.arch }}.zip
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -71,9 +71,9 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            out/windows/TurniMedicinaD.exe
-            out/mac-apple-silicon/TurniMedicinaD-mac-apple-silicon.zip
-            out/mac-intel/TurniMedicinaD-mac-intel.zip
+            out/windows/Pylo.exe
+            out/mac-apple-silicon/Pylo-mac-apple-silicon.zip
+            out/mac-intel/Pylo-mac-intel.zip
           body: |
-            **Windows**: scarica `TurniMedicinaD.exe` e aprilo con doppio clic.
+            **Windows**: scarica `Pylo.exe` e aprilo con doppio clic.
             **Mac (iMac)**: scarica lo zip giusto per il tuo Mac ( menu  → Informazioni su questo Mac: "Chip Apple M…" = apple-silicon, "Processore Intel" = intel), poi segui le istruzioni nel README.

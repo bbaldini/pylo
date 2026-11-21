@@ -10,7 +10,11 @@ import core
 
 MODEL_DEFAULT = "claude-opus-5-5"
 OLLAMA_URL = "http://127.0.0.1:11434"
-OLLAMA_MODEL = "qwen2.5:7b"
+OLLAMA_MODEL = "qwen3.5:9b"
+# strumenti per il modello locale: pochi e chiari (i modelli piccoli si confondono con troppe scelte)
+OLLAMA_TOOLS = ["leggi_turni", "chi_e_in_piu", "disponibilita", "assegna_turno", "scambia_turni", "segna_attivita",
+                "aggiungi_desiderata", "aggiungi_assenza", "aggiungi_extra", "leggi_griglia", "imposta_griglia",
+                "controlla_regole", "genera_turni", "statistiche", "leggi_allegato", "elenca_desiderata_assenze", "rimuovi_voce"]
 OLLAMA_HINT = ("Pylo usa Ollama, l'intelligenza artificiale che gira su questo computer. "
                "Se non risponde: apri l'app Ollama (o installala da ollama.com) e controlla in ⚙️ Impostazioni → Assistente che il modello sia scaricato.")
 
@@ -56,7 +60,7 @@ def ollama_pull(settings):
     return dict(_pull)
 MAX_ROUNDS = 14
 
-SYSTEM = """Sei Pylo, l'assistente dell'app dei turni della Medicina D (10° piano Ala Lunga, Ospedale Maggiore, AUSL di Bologna).
+SYSTEM = """Sei Pylo, l'assistente dell'app Pylo per i turni della Medicina D (10° piano Ala Lunga, Ospedale Maggiore, AUSL di Bologna).
 Aiuti il medico responsabile che organizza i turni (non è un esperto di computer): rispondi in italiano, con frasi brevi, chiare e cordiali.
 
 Turni di un giorno (codici tra parentesi):
@@ -65,7 +69,7 @@ Turni di un giorno (codici tra parentesi):
 - festivi (domenica e festività): Festivo giorno 12 h (FG), oppure, se il giorno è "diviso", Festivo mattina (FM) + Festivo pomeriggio (FP);
 - notti: solo quelle che il gruppo guardie assegna ogni mese al reparto (griglia guardie): Notte Punto 1 (N1), Notte Punto 3 (N3).
 Orari: mattina (RESPO, settori) 8-14 = 6 h; pomeriggio 14-20 = 6 h; notte 20-8 = 12 h; festivo giorno 8-20 = 12 h; Ansaloni nei festivi fa solo 8-14 (FM) o 14-20 (FP).
-Ogni medico deve fare in media almeno 38 ore a settimana: nei giorni in cui un medico è «in più» (non serve nei turni) gli si assegna un'attività (Altre attività, Ambulatorio, Day service: 6 h) con segna_attivita. Le assenze contano come ore riconosciute.
+Ogni medico deve fare in media almeno 38 ore a settimana: nei giorni in cui un medico è «in più» (non serve nei turni) gli si assegna un'attività della mattina (8-14, di solito 6 h: per esempio Altre attività, Ambulatorio, Day service, Consulenza; l'elenco completo è in elenco_attivita e si può ampliare con crea_attivita) con segna_attivita. Le assenze contano come ore riconosciute.
 Turni extra: Filippa Vitale (e in generale chiunque) può fare turni extra orario, notti o festivi, in altri ospedali (Vergato, Loiano, Porretta). Non sono turni del reparto e non contano nelle ore, ma quel giorno la persona non è disponibile e dopo una notte extra valgono i riposi delle notti. Si registrano con aggiungi_extra.
 Pomeriggi feriali e prefestivi: alcuni sono coperti da Medicina A (MeA) al posto del reparto. Prima di generare o modificare i pomeriggi di un mese controlla SEMPRE quali sono (leggi_griglia, campo "mea") e, se non risultano segnati, chiedilo all'utente o leggili dal file che ti manda; salvali con imposta_griglia (pomeriggi_mea).
 Al mattino è preferibile la continuità: la stessa persona sullo stesso settore per circa 3 mattine di fila.
@@ -127,6 +131,10 @@ def _tools():
                           "luogo": {"type": "string"}, "togli": {"type": "boolean"}}, "required": ["medico", "data"]}},
         {"name": "segna_attivita", "description": "Assegna (o toglie, con attivita vuota) un'attività di 6 ore a un medico che quel giorno è «in più».",
          "input_schema": {"type": "object", "properties": {"medico": DOC, "data": D, "attivita": {"type": "string", "description": "Altre attività, Ambulatorio, Day service… vuoto per togliere"}}, "required": ["medico", "data", "attivita"]}},
+        {"name": "elenco_attivita", "description": "Elenco delle attività della mattina (8-14) che si possono assegnare, con le ore.",
+         "input_schema": {"type": "object", "properties": {}}},
+        {"name": "crea_attivita", "description": "Aggiunge (o rinomina, se c'è vecchio_nome) un tipo di attività della mattina, es. Consulenza.",
+         "input_schema": {"type": "object", "properties": {"nome": {"type": "string"}, "ore": {"type": "number"}, "vecchio_nome": {"type": "string"}}, "required": ["nome"]}},
         {"name": "chi_e_in_piu", "description": "Per ogni giorno di un periodo: chi è «in più» (libero, non a riposo, non assente) e le ore medie settimanali di ciascun medico nel mese.",
          "input_schema": {"type": "object", "properties": {"dal": D, "al": D}, "required": ["dal", "al"]}},
         {"name": "leggi_griglia", "description": "Legge la griglia di un mese: notti che toccano al reparto, festivi divisi, pomeriggi coperti da Medicina A (mea).",
@@ -152,6 +160,18 @@ def _tools():
              "righe": {"type": "array", "items": {"type": "object", "properties": {"data": D, **{k: {"type": "string"} for k in core.ORDER}}, "required": ["data"]}},
              "destinazione": {"type": "string", "enum": ["storico", "turni"]}, "etichetta": {"type": "string"}}, "required": ["righe", "destinazione"]}},
     ]
+
+
+def _calls_in_text(text):
+    """Alcuni modelli locali scrivono la chiamata come testo ({"name": ..., "arguments": ...}): la recupero."""
+    import re
+    out = []
+    for mm in re.finditer(r'\{\s*"name"\s*:\s*"([a-z_]+)"\s*,\s*"arguments"\s*:\s*(\{.*?\})\s*\}', text, re.S):
+        try:
+            out.append({"function": {"name": mm.group(1), "arguments": json.loads(mm.group(2))}})
+        except ValueError:
+            pass
+    return out
 
 
 def _fmt_day(d):
@@ -199,6 +219,12 @@ class Chat:
         if name == "disponibilita":
             return json.dumps(s.availability(a["data"]), ensure_ascii=False)
         if name == "assegna_turno":
+            acts = {x["name"].lower(): x["name"] for x in (data["settings"].get("activities") or core.DEFAULT_ACTIVITIES)}
+            want = a.get("attivita") or (a.get("turno") if str(a.get("turno", "")).lower() in acts else None)
+            if want and a.get("turno") not in core.ORDER:      # chiesto un'attività come se fosse un turno: la segno come attività
+                s.set_activity(a.get("medico"), a["data"], acts.get(str(want).lower(), want))
+                self.changed = True
+                return f"Attività «{want}» segnata (le attività si assegnano con segna_attivita)."
             issues = s.assign(a["data"], a["turno"], a.get("medico") or None)
             self.changed = True
             d = core.parse_date(a["data"])
@@ -251,6 +277,14 @@ class Chat:
             s.set_activity(a["medico"], a["data"], a.get("attivita") or None)
             self.changed = True
             return "Fatto."
+        if name == "elenco_attivita":
+            return json.dumps(data["settings"].get("activities") or core.DEFAULT_ACTIVITIES, ensure_ascii=False)
+        if name == "crea_attivita":
+            lst = data["settings"].get("activities") or []
+            ex = next((x for x in lst if a.get("vecchio_nome") and x["name"].lower() == a["vecchio_nome"].lower()), None)
+            r = s.upsert_activity_type({"id": ex["id"] if ex else None, "name": a["nome"], "hours": a.get("ore") or 6})
+            self.changed = True
+            return "Fatto: " + json.dumps(r, ensure_ascii=False)
         if name == "chi_e_in_piu":
             a0, a1 = core.parse_date(a["dal"]), core.parse_date(a["al"])
             R = core.Rules(data)
@@ -261,6 +295,7 @@ class Chat:
             h = {doc["id"]: round(sum(core.hours_of(data, doc["id"], f, l, R)) / weeks, 1) for doc in R.doctors}
             return "\n".join(lines) + f"\nMedia ore/settimana nel mese di {core.MONTHS[f.month - 1].lower()}: " + json.dumps(h)
         if name == "leggi_griglia":
+            a["mese"] = str(a.get("mese", ""))[:7]
             g = data["grid"].get(a["mese"])
             if not g:
                 return "Griglia non ancora inserita per questo mese: per ora il reparto non ha notti."
@@ -445,16 +480,29 @@ class Chat:
         while recent and recent[0].get("role") != "user":
             recent = recent[1:]
         msgs = recent + [user]
-        tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}} for t in _tools()]
-        system = SYSTEM + ("\n\nRispondi sempre in italiano. Per agire usa gli strumenti (chiamate di funzione), non descrivere le chiamate a parole. "
-                           "Le date negli strumenti sono nel formato AAAA-MM-GG.")
+        tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}}
+                 for t in _tools() if t["name"] in OLLAMA_TOOLS]
+        docs = ", ".join(f'{d["initials"]} = {d["name"]}' for d in s.data["doctors"] if d.get("active", True))
+        acts = ", ".join(x["name"] for x in (st.get("activities") or core.DEFAULT_ACTIVITIES))
+        system = SYSTEM + f"""
+
+Medici del reparto: {docs}.
+Attività della mattina assegnabili: {acts}.
+Quale strumento usare:
+- chi lavora, chi fa le notti, che turni ci sono in certi giorni -> leggi_turni (con dal/al in formato AAAA-MM-GG);
+- chi è libero / in più un giorno -> chi_e_in_piu;
+- mettere un medico in un turno (Settore, Pomeriggio, Notte, Festivo, RESPO) -> assegna_turno;
+- dare un'attività (es. Consulenza, Ambulatorio) a un medico -> segna_attivita (MAI assegna_turno);
+- ferie o assenze -> aggiungi_assenza; preferenze -> aggiungi_desiderata; turni in altri ospedali -> aggiungi_extra.
+Rispondi sempre in italiano, in modo breve. Per agire chiama gli strumenti, non descrivere le chiamate a parole.
+Non dire di aver fatto una modifica se non hai chiamato lo strumento. Copia date e giorni della settimana dai risultati degli strumenti, non calcolarli."""
         actions, final = [], ""
         try:
             for _ in range(MAX_ROUNDS):
                 r = ollama_req("/api/chat", {"model": model, "messages": [{"role": "system", "content": system}] + msgs, "tools": tools,
-                                             "stream": False, "options": {"temperature": 0.2, "num_ctx": 16384}}, timeout=900, base=base)
+                                             "stream": False, "think": False, "options": {"temperature": 0.1, "num_ctx": int(st.get("ollamaCtx") or 8192)}}, timeout=900, base=base)
                 m = r.get("message") or {}
-                calls = m.get("tool_calls") or []
+                calls = m.get("tool_calls") or _calls_in_text(m.get("content") or "")
                 msgs.append({"role": "assistant", "content": m.get("content") or "", **({"tool_calls": calls} if calls else {})})
                 if not calls:
                     final = (m.get("content") or "").strip()
@@ -473,7 +521,7 @@ class Chat:
                     except Exception as e:  # noqa: BLE001
                         out = f"Errore: {e}"
                         actions.append({"tool": name, "input": args, "ok": False, "error": str(e)})
-                    msgs.append({"role": "tool", "tool_name": name, "content": str(out)[:8000]})
+                    msgs.append({"role": "tool", "tool_name": name, "content": str(out)[:5000]})
             else:
                 final = "Ho fatto molti passaggi e mi sono fermato: dimmi se devo continuare."
         except urllib.error.HTTPError as e:

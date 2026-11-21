@@ -1,4 +1,4 @@
-/* Turni Medicina D — interfaccia */
+/* Pylo — turni della Medicina D — interfaccia */
 "use strict";
 
 // ------------------------------------------------------------------ utilità
@@ -326,13 +326,14 @@ async function askExtra(ds, H) {
   const bad = iss.filter(i => i.level === "error");
   toast(bad.length ? "Turno extra aggiunto: attenzione, " + bad[0].msg : "Turno extra aggiunto", !!bad.length); refresh();
 }
+const actList = () => S.settings.activities || (S.activities || []).map(n => ({ name: n, hours: 6, time: "8-14" }));
 async function activityMenu(anchor, ds, id) {
   const row = S.assignments[ds] || {};
   const cur = (row._att || {})[id];
   const d = docById(id);
-  const opts = (S.activities || []).map(a => h("button", { class: "opt" + (cur === a ? " cur" : ""), onclick: async () => { await api.post("/api/activity", { doc: id, date: ds, activity: a }); closePop(); refresh(); } }, "📋", a, h("span", { class: "why", style: { color: "var(--dim)" } }, "6 h")));
+  const opts = actList().map(a => h("button", { class: "opt" + (cur === a.name ? " cur" : ""), onclick: async () => { await api.post("/api/activity", { doc: id, date: ds, activity: a.name }); closePop(); refresh(); } }, "📋", a.name, h("span", { class: "why", style: { color: "var(--dim)" } }, `${a.time || "8-14"} · ${a.hours || 6} h`)));
   openPop(anchor, [h("h4", {}, `${d ? d.name : id} è in più · ${fmtDate(ds)}`), h("div", { class: "muted small", style: { padding: "0 8px 6px" } }, "Assegna un'attività (conta per le 38 h settimanali):"), opts,
-    h("button", { class: "opt", onclick: async () => { const v = await promptBox("Altra attività", "Descrizione", ""); if (v) { await api.post("/api/activity", { doc: id, date: ds, activity: v }); refresh(); } } }, "✏️ Altro…"),
+    h("button", { class: "opt", onclick: async () => { closePop(); location.hash = "#/impostazioni"; setTimeout(() => $("#act-card")?.scrollIntoView({ block: "center" }), 400); } }, "✏️ Aggiungi o modifica le attività…"),
     cur ? h("button", { class: "opt", onclick: async () => { await api.post("/api/activity", { doc: id, date: ds, activity: null }); closePop(); refresh(); } }, "⬜ Togli l'attività") : null]);
 }
 
@@ -439,7 +440,12 @@ async function pickForDoctor(anchor, ds, docId) {
     } }, h("span", { class: "code c-" + slot }, S.slotShort[slot]), h("span", {}, SL[slot]),
       h("span", { class: "why" }, why ? "⛔ " + why : row[slot] && row[slot] !== docId ? "ora: " + (isExt(row[slot]) ? row[slot].slice(1) : row[slot]) : ""));
   });
-  openPop(anchor, [h("h4", {}, `${d.name} · ${fmtDate(ds)}`), opts, h("hr"),
+  const curAct = (row._att || {})[docId];
+  const acts = dayType(ds, H) !== "festivo" ? [h("hr"), h("div", { class: "muted small", style: { padding: "2px 8px" } }, "Attività della mattina (8-14):"),
+    actList().map(a => h("button", { class: "opt" + (curAct === a.name ? " cur" : ""), onclick: async () => { await api.post("/api/activity", { doc: docId, date: ds, activity: a.name }); closePop(); refresh(); } },
+      "📋", a.name, h("span", { class: "why", style: { color: "var(--dim)" } }, `${a.hours || 6} h`))),
+    curAct ? h("button", { class: "opt", onclick: async () => { await api.post("/api/activity", { doc: docId, date: ds, activity: null }); closePop(); refresh(); } }, "⬜ Togli l'attività «" + curAct + "»") : null] : [];
+  openPop(anchor, [h("h4", {}, `${d.name} · ${fmtDate(ds)}`), opts, acts, h("hr"),
     cur ? h("button", { class: "opt", onclick: () => doAssign(ds, cur, null) }, "⬜ Nessun turno (lascia scoperto " + SL[cur] + ")") : h("div", { class: "muted small", style: { padding: "4px 8px" } }, "Oggi non ha turni.")]);
 }
 
@@ -708,12 +714,38 @@ async function renderStorico(view) {
 }
 function fileB64(f) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(f); }); }
 
+// ------------------------------------------------------------------ ELENCO ATTIVITÀ
+function activitiesCard(st) {
+  const rows = (st.activities || []).map(a => {
+    const name = h("input", { type: "text", value: a.name, style: { flex: 1, minWidth: "200px" } });
+    const hours = h("input", { type: "number", min: 1, max: 12, step: 0.5, value: a.hours || 6, style: { width: "80px" } });
+    const time = h("input", { type: "text", value: a.time || "8-14", style: { width: "90px" } });
+    return h("div", { class: "list-item" }, h("span", { style: { fontSize: "20px" } }, "📋"), name, h("label", { class: "field" }, "Orario", time), h("label", { class: "field" }, "Ore", hours),
+      h("button", { class: "btn", onclick: async () => {
+        try { await api.post("/api/activity-type", { id: a.id, name: name.value, hours: +hours.value, time: time.value }); toast(name.value !== a.name ? `Rinominata in «${name.value}» (anche dove era già assegnata)` : "Salvata"); refresh(); } catch (e) { toast(e.message, true); }
+      } }, "💾 Salva"),
+      h("button", { class: "btn danger", onclick: async () => {
+        if (!(await confirmBox("Eliminare l'attività?", `Tolgo «${a.name}» dall'elenco. Dove era già assegnata resta scritta, così i turni passati non cambiano.`, "Elimina", "danger"))) return;
+        await api.post("/api/activity-type/delete", { id: a.id }); toast("Eliminata"); refresh();
+      } }, "Elimina"));
+  });
+  const nName = h("input", { type: "text", placeholder: "es. Consulenza", style: { flex: 1, minWidth: "200px" } });
+  const nHours = h("input", { type: "number", min: 1, max: 12, step: 0.5, value: 6, style: { width: "80px" } });
+  return h("div", { class: "card", id: "act-card" }, h("h2", {}, "📋 Attività della mattina (8-14)"),
+    h("p", { class: "muted" }, "Sono i turni feriali di mattina oltre ai settori (es. consulenze, ambulatorio, day service). Si assegnano a chi è «in più» o dalla vista «per medico», e contano per le 38 ore settimanali."),
+    rows.length ? rows : h("div", { class: "empty" }, "Nessuna attività."),
+    h("div", { class: "row", style: { marginTop: "10px" } }, nName, h("label", { class: "field" }, "Ore", nHours),
+      h("button", { class: "btn primary", onclick: async () => {
+        try { await api.post("/api/activity-type", { name: nName.value, hours: +nHours.value, time: "8-14" }); toast("Attività aggiunta"); refresh(); } catch (e) { toast(e.message, true); }
+      } }, "＋ Aggiungi attività")));
+}
+
 // ------------------------------------------------------------------ ASSISTENTE: Ollama o Claude
 function aiCard(st, key, model) {
   const eng = h("select", { onchange: async e => { await api.post("/api/settings", { engine: e.target.value }); toast("Salvato"); refresh(); } },
     [["auto", "Automatico (Claude se c'è la chiave, altrimenti Ollama)"], ["ollama", "Ollama — sul computer, gratuito, senza Internet"], ["claude", "Claude — via Internet, più bravo, a consumo"]]
       .map(([v, l]) => h("option", { value: v, selected: (st.engine || "auto") === v }, l)));
-  const oModel = h("input", { type: "text", value: st.ollamaModel || "qwen2.5:7b", style: { width: "180px" } });
+  const oModel = h("input", { type: "text", value: st.ollamaModel || "qwen3.5:9b", style: { width: "180px" } });
   const status = h("div", { class: "ollama-status muted" }, "Controllo Ollama…");
   const draw = async () => {
     let o; try { o = await api.get("/api/ollama"); } catch (e) { o = { running: false }; }
@@ -814,6 +846,7 @@ async function renderImpostazioni(view) {
   } });
   view.replaceChildren(
     aiCard(st, key, model),
+    activitiesCard(st),
     h("div", { class: "card" }, h("h2", {}, "📏 Regole generali"),
       tog("holidaysAsSunday", "I festivi infrasettimanali valgono come la domenica", "Capodanno, Pasquetta, 25 aprile, 1 maggio, 2 giugno, Ferragosto, Natale…: festivo giorno al posto dei settori; il giorno prima è prefestivo."),
       h("h3", { style: { marginTop: "14px" } }, "Riposi (giorni a casa)"),
@@ -879,7 +912,7 @@ async function openChat(prefill) {
 const TOOL_LABEL = { leggi_turni: "📖 ha letto i turni", disponibilita: "🔎 ha controllato le disponibilità", assegna_turno: "✏️ ha cambiato un turno", scambia_turni: "🔁 ha scambiato due turni",
   aggiungi_desiderata: "📝 ha registrato un desiderata", aggiungi_assenza: "🏖️ ha registrato un'assenza", elenca_desiderata_assenze: "📋 ha letto i desiderata", rimuovi_voce: "🗑️ ha tolto una voce",
   profili_medici: "👩‍⚕️ ha letto i profili", modifica_profilo: "🛡️ ha cambiato un profilo", genera_turni: "✨ ha generato i turni", controlla_regole: "✅ ha controllato le regole",
-  statistiche: "📊 ha letto le statistiche", leggi_allegato: "📎 ha letto l'allegato", importa_storico_file: "📂 ha importato lo storico", importa_righe: "📂 ha importato dei turni", aggiungi_extra: "⊕ ha registrato un turno extra", segna_attivita: "📋 ha assegnato un'attività", chi_e_in_piu: "🔎 ha controllato chi è in più", leggi_griglia: "🛡️ ha letto la griglia guardie", imposta_griglia: "🛡️ ha salvato la griglia guardie" };
+  statistiche: "📊 ha letto le statistiche", leggi_allegato: "📎 ha letto l'allegato", importa_storico_file: "📂 ha importato lo storico", importa_righe: "📂 ha importato dei turni", elenco_attivita: "📋 ha letto le attività", crea_attivita: "📋 ha aggiornato l'elenco delle attività", aggiungi_extra: "⊕ ha registrato un turno extra", segna_attivita: "📋 ha assegnato un'attività", chi_e_in_piu: "🔎 ha controllato chi è in più", leggi_griglia: "🛡️ ha letto la griglia guardie", imposta_griglia: "🛡️ ha salvato la griglia guardie" };
 function msgEl(m) {
   const acts = (m.actions || []).filter(a => !["leggi_turni", "disponibilita", "controlla_regole", "profili_medici", "elenca_desiderata_assenze", "leggi_allegato", "statistiche"].includes(a.tool) || !a.ok);
   return h("div", { class: `msg ${m.role}` + (m.error ? " error" : "") }, m.text || (m.attachments && m.attachments.length ? "" : "…"),
@@ -942,7 +975,8 @@ const GUIDE = {
   "Turni": [
     ["Tre modi di vedere", "«Mese, per giorno»: come il foglio del reparto. «Mese, per medico»: codici RE, S1, S2, P, PP, N, NS, FG, FM, FP, r (a casa per riposo), FE (ferie). «Anno intero»: tutti i giorni."],
     ["Colonna Notte", "Mostra le notti del reparto con il punto (P1, P3, Spoke). «guardie» = quella notte non tocca al reparto. Cliccando puoi aggiungere o togliere una notte dalla griglia."],
-    ["In più", "La colonna gialla «In più» mostra chi avanza quel giorno (libero, non a riposo, non assente). Cliccando sul nome gli assegni un'attività (Altre attività, Ambulatorio, Day service: 6 h) per arrivare alle 38 ore settimanali di media."],
+    ["In più", "La colonna gialla «In più» mostra chi avanza quel giorno (libero, non a riposo, non assente). Cliccando sul nome gli assegni un'attività della mattina (8-14, es. consulenza) per arrivare alle 38 ore settimanali di media."],
+    ["Attività", "Le attività della mattina (consulenze, ambulatorio, day service…) si aggiungono, rinominano ed eliminano in ⚙️ Impostazioni → Attività. Si assegnano dalla colonna «In più» o cliccando su una casella nella vista «per medico»."],
     ["Orari", "Mattina (RESPO e settori) 8-14, pomeriggio 14-20, notte 20-8, festivo 8-20 (oppure 8-14 / 14-20 per chi non fa 12 ore)."],
     ["Turni extra", "Nella colonna Notte, «⊕» indica un turno extra in un altro ospedale (es. Vitale a Vergato). Si aggiunge cliccando sulla colonna Notte."],
     ["A casa e assenti", "Chi è a casa per riposo e chi è assente, giorno per giorno."],

@@ -295,3 +295,4 @@ table.plain td.low { font-weight: 700; background: var(--danger-soft); }
 .tog.mea.on { background: #6b4fa0; border-color: #6b4fa0; color: #fff; }
 .subcard { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: #fbfdfc; }
 .ollama-status { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.app-name .app-title { font-size: 26px; letter-spacing: .02em; }

@@ -1,4 +1,4 @@
-"""Turni Medicina D (10° piano Ala Lunga, Ospedale Maggiore): dati, calendario, regole, generatore, controlli e statistiche.
+"""Pylo — turni della Medicina D (10° piano Ala Lunga, Ospedale Maggiore): dati, calendario, regole, generatore, controlli e statistiche.
 
 Turni di un giorno (come nel foglio del reparto):
 - feriali: RESPO (R, solo chi lo fa e solo se avanza, lun-ven), Settore 1, Settore 2, Pomeriggio;
@@ -29,7 +29,19 @@ HOURS = {"RESPO": 6, "R1": 6, "R2": 6, "P": 6, "PP": 6, "FG": 12, "FM": 6, "FP":
 ORDER = ["RESPO", "R1", "R2", "P", "PP", "FG", "FM", "FP", "N1", "N3"]
 NIGHTS = ("N1", "N3")
 GRID_NIGHTS = NIGHTS
-ACTIVITIES = ["Altre attività", "Ambulatorio", "Day service"]
+# attività: turni feriali di mattina (8-14, 6 h) oltre ai settori; l'elenco si modifica in Impostazioni
+DEFAULT_ACTIVITIES = [{"id": "altre", "name": "Altre attività", "time": "8-14", "hours": 6},
+                      {"id": "amb", "name": "Ambulatorio", "time": "8-14", "hours": 6},
+                      {"id": "ds", "name": "Day service", "time": "8-14", "hours": 6},
+                      {"id": "cons", "name": "Consulenza", "time": "8-14", "hours": 6}]
+ACTIVITIES = [a["name"] for a in DEFAULT_ACTIVITIES]
+
+
+def activity_hours(settings, name):
+    for a in settings.get("activities") or DEFAULT_ACTIVITIES:
+        if a.get("name", "").lower() == str(name or "").lower():
+            return float(a.get("hours") or 6)
+    return float(settings.get("activityHours") or 6)
 DAY_FEST = ("FG", "FM", "FP")
 TWELVE_H = set(NIGHTS) | {"FG"}
 OPTIONAL = {"RESPO"}
@@ -95,11 +107,12 @@ def default_data():
         "desiderata": [],
         "settings": {
             "apiKey": "", "model": "claude-opus-5-5",
-            "engine": "auto", "ollamaModel": "qwen2.5:7b", "ollamaUrl": "http://127.0.0.1:11434",
+            "engine": "auto", "ollamaModel": "qwen3.5:9b", "ollamaUrl": "http://127.0.0.1:11434",
             "holidaysAsSunday": True, "patronDay": "10-04", "extraHolidays": [],
             "rest": copy.deepcopy(DEFAULT_REST),
             "historyWeight": 1.0, "reportoContinuity": 1.0, "continuityDays": 3, "respoPreference": 1.0,
             "minWeeklyHours": 38, "activityHours": 6, "generateFrom": "2027-01-01",
+            "activities": copy.deepcopy(DEFAULT_ACTIVITIES),
             "wardName": "Medicina D · 10° piano Ala Lunga",
             "guideSeen": False,
         },
@@ -118,6 +131,8 @@ def migrate(d):
     for k, v in DEFAULT_REST.items():
         d["settings"]["rest"].setdefault(k, list(v))
     d["settings"].pop("sundayIncludesNight", None)
+    if not d["settings"].get("activities"):
+        d["settings"]["activities"] = copy.deepcopy(DEFAULT_ACTIVITIES)
     for doc in d["doctors"]:
         for k, v in DEFAULT_RULES.items():
             doc.setdefault("rules", {}).setdefault(k, copy.deepcopy(v))
@@ -866,6 +881,10 @@ def validate(data, start, end):
                 issues.append({"date": iso, "slot": s, "doc": doc, "level": "error", "msg": f"{doc}: {why}"})
             if not agreed and R.soft_score(doc, s, d) > 0:
                 issues.append({"date": iso, "slot": s, "doc": doc, "level": "warn", "msg": f"{doc}: contro un desiderata"})
+        for doc_, act in (row.get("_att") or {}).items():
+            sl = seen.get(doc_)
+            if sl in ("R1", "R2", "RESPO", "FG", "FM") and sl not in (row.get("_ok") or []):
+                issues.append({"date": iso, "slot": sl, "doc": doc_, "level": "warn", "msg": f"{doc_}: ha sia {SLOT_LABEL[sl]} sia l'attività «{act}» la mattina"})
         for doc_, e in (row.get("_extra") or {}).items():
             if doc_ in seen:
                 issues.append({"date": iso, "slot": seen[doc_], "doc": doc_, "level": "error", "msg": f"{doc_}: ha anche un turno extra a {e.get('place') or 'altro ospedale'}"})
@@ -897,8 +916,9 @@ def hours_of(data, doc, start, end, R=None, amap=None):
     for d in daterange(start, end):
         row = amap.get(d.isoformat()) or {}
         worked += sum(HOURS.get(s, 6) for s, x in _row_slots(row) if x == doc)
-        if doc in (row.get("_att") or {}) or (_row_slots(row) and fixed_activity(R, doc, d, row)):
-            worked += ah
+        act = (row.get("_att") or {}).get(doc) or (fixed_activity(R, doc, d, row) if _row_slots(row) else None)
+        if act:
+            worked += activity_hours(st, act)
         if (doc, d.isoformat()) in R.absent and day_type(d, st) != "festivo":
             credit += wk / 6
     return worked, credit
@@ -1008,9 +1028,10 @@ def stats(data, year):
                     cell["_cred"] = cell.get("_cred", 0) + float(st.get("minWeeklyHours") or 38) / 6
             cell["ORE"] += sum(HOURS.get(s, 6) for s in mine)
             planned = bool(_row_slots(row))
-            if (doc in (row.get("_att") or {})) or (planned and fixed_activity(R, doc, d, row)):
+            act = (row.get("_att") or {}).get(doc) or (fixed_activity(R, doc, d, row) if planned else None)
+            if act:
                 cell["ATT"] += 1
-                cell["ORE"] += float(st.get("activityHours") or 6)
+                cell["ORE"] += activity_hours(st, act)
             if doc in (row.get("_extra") or {}):
                 cell["EXTRA"] += 1
             if planned and not mine and d.weekday() < 6 and doc in free_doctors(data, d, amap, R):

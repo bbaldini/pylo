@@ -8,12 +8,13 @@ if sys.platform == "darwin":
     _root = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
 else:
     _root = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
-_old, _new = os.path.join(_root, "TurniMedicinaA"), os.path.join(_root, "TurniMedicinaD")
-if not os.environ.get("TURNI_DATA") and os.path.isdir(_old) and not os.path.exists(_new):
-    try:
-        os.rename(_old, _new)      # la cartella dati aveva il vecchio nome
-    except OSError:
-        pass
+_new = os.path.join(_root, "Pylo")
+for _old in (os.path.join(_root, "TurniMedicinaD"), os.path.join(_root, "TurniMedicinaA")):
+    if not os.environ.get("TURNI_DATA") and os.path.isdir(_old) and not os.path.exists(_new):
+        try:
+            os.rename(_old, _new)      # la cartella dati aveva un vecchio nome
+        except OSError:
+            pass
 
 if sys.stdout is None or sys.stderr is None:   # app senza console: log su file
     base = os.environ.get("TURNI_DATA") or _new
@@ -34,7 +35,7 @@ def main():
         webbrowser.open(url)
         threading.Event().wait()
         return
-    webview.create_window("Turni · Medicina D · 10° piano Ala Lunga", url, width=1440, height=920, min_size=(1000, 680),
+    webview.create_window("Pylo · Turni Medicina D · 10° piano Ala Lunga", url, width=1440, height=920, min_size=(1000, 680),
                           maximized=True, text_select=True)
     webview.start(private_mode=False)
     httpd.shutdown()
