@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.exe
+*.spec
+dist/
+build/
+.DS_Store
+*.xlsx
+*.xls
+turni.json*

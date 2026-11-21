@@ -1,0 +1,44 @@
+"""Avvio dell'app: server locale + finestra nativa (WebView2 su Windows)."""
+import os
+import sys
+import threading
+import webbrowser
+
+if sys.platform == "darwin":
+    _root = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
+else:
+    _root = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+_old, _new = os.path.join(_root, "TurniMedicinaA"), os.path.join(_root, "TurniMedicinaD")
+if not os.environ.get("TURNI_DATA") and os.path.isdir(_old) and not os.path.exists(_new):
+    try:
+        os.rename(_old, _new)      # la cartella dati aveva il vecchio nome
+    except OSError:
+        pass
+
+if sys.stdout is None or sys.stderr is None:   # app senza console: log su file
+    base = os.environ.get("TURNI_DATA") or _new
+    os.makedirs(base, exist_ok=True)
+    sys.stdout = sys.stderr = open(os.path.join(base, "turni.log"), "a", encoding="utf-8", buffering=1)
+
+import server  # noqa: E402
+
+
+def main():
+    httpd = server.serve(0)
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        import webview
+    except ImportError:
+        print(url)
+        webbrowser.open(url)
+        threading.Event().wait()
+        return
+    webview.create_window("Turni · Medicina D · 10° piano Ala Lunga", url, width=1440, height=920, min_size=(1000, 680),
+                          maximized=True, text_select=True)
+    webview.start(private_mode=False)
+    httpd.shutdown()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 90" class="pylo">
+  <defs>
+    <linearGradient id="pyg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5fd6a0"/><stop offset="1" stop-color="#00a363"/>
+    </linearGradient>
+  </defs>
+  <g class="flag" fill="none" stroke="#00704a" stroke-width="2.6" stroke-linecap="round">
+    <path class="f1" d="M30 40 C22 30 14 46 4 34"/>
+    <path class="f2" d="M30 46 C20 44 14 58 3 50"/>
+    <path class="f3" d="M31 52 C24 60 14 64 6 66"/>
+    <path class="f4" d="M31 36 C26 24 16 26 8 18"/>
+  </g>
+  <g class="body">
+    <path d="M34 46 C44 18 64 18 72 44 S 100 72 112 44" fill="none" stroke="#00704a" stroke-width="27" stroke-linecap="round"/>
+    <path d="M34 46 C44 18 64 18 72 44 S 100 72 112 44" fill="none" stroke="url(#pyg)" stroke-width="22" stroke-linecap="round"/>
+    <path d="M40 38 C48 24 60 24 66 36" fill="none" stroke="#b9f0d6" stroke-width="4" stroke-linecap="round" opacity=".8"/>
+    <g class="eyes">
+      <ellipse cx="98" cy="48" rx="7" ry="8" fill="#fff" stroke="#00704a" stroke-width="1.5"/>
+      <ellipse cx="114" cy="44" rx="7" ry="8" fill="#fff" stroke="#00704a" stroke-width="1.5"/>
+      <circle class="pupil" cx="99.5" cy="49.5" r="3.8" fill="#14261d"/>
+      <circle class="pupil" cx="115.5" cy="45.5" r="3.8" fill="#14261d"/>
+      <circle cx="101" cy="47.5" r="1.3" fill="#fff"/><circle cx="117" cy="43.5" r="1.3" fill="#fff"/>
+    </g>
+    <path d="M102 60 Q108 64 114 57" fill="none" stroke="#14261d" stroke-width="2.2" stroke-linecap="round"/>
+    <ellipse cx="94" cy="58" rx="3.6" ry="2.2" fill="#ff9fb0" opacity=".85"/>
+    <ellipse cx="121" cy="53" rx="3.6" ry="2.2" fill="#ff9fb0" opacity=".85"/>
+  </g>
+</svg>

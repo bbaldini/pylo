@@ -1,0 +1,494 @@
+"""Pylo, l'assistente dei turni (Claude API con strumenti che agiscono sui dati locali)."""
+import base64
+import datetime as dt
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import core
+
+MODEL_DEFAULT = "claude-opus-5-5"
+OLLAMA_URL = "http://127.0.0.1:11434"
+OLLAMA_MODEL = "qwen2.5:7b"
+OLLAMA_HINT = ("Pylo usa Ollama, l'intelligenza artificiale che gira su questo computer. "
+               "Se non risponde: apri l'app Ollama (o installala da ollama.com) e controlla in ⚙️ Impostazioni → Assistente che il modello sia scaricato.")
+
+
+def ollama_req(path, body=None, timeout=600, base=OLLAMA_URL):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(base.rstrip("/") + path, data=data, method="POST" if data is not None else "GET",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8") or "{}")
+
+
+_pull = {"model": None, "status": None, "error": None}
+
+
+def ollama_status(settings):
+    base = settings.get("ollamaUrl") or OLLAMA_URL
+    model = settings.get("ollamaModel") or OLLAMA_MODEL
+    try:
+        tags = ollama_req("/api/tags", timeout=4, base=base)
+        names = [m.get("name") for m in tags.get("models", [])]
+        have = any(n == model or n.split(":")[0] == model or n == model + ":latest" for n in names)
+        return {"running": True, "models": names, "model": model, "installed": have, "pull": dict(_pull)}
+    except Exception as e:  # noqa: BLE001
+        return {"running": False, "error": str(e), "model": model, "installed": False, "pull": dict(_pull)}
+
+
+def ollama_pull(settings):
+    """Scarica il modello in sottofondo (alcuni GB)."""
+    base = settings.get("ollamaUrl") or OLLAMA_URL
+    model = settings.get("ollamaModel") or OLLAMA_MODEL
+    if _pull["status"] == "in corso":
+        return dict(_pull)
+
+    def run():
+        _pull.update(model=model, status="in corso", error=None)
+        try:
+            ollama_req("/api/pull", {"model": model, "stream": False}, timeout=7200, base=base)
+            _pull["status"] = "completato"
+        except Exception as e:  # noqa: BLE001
+            _pull.update(status="errore", error=str(e))
+    threading.Thread(target=run, daemon=True).start()
+    return dict(_pull)
+MAX_ROUNDS = 14
+
+SYSTEM = """Sei Pylo, l'assistente dell'app dei turni della Medicina D (10° piano Ala Lunga, Ospedale Maggiore, AUSL di Bologna).
+Aiuti il medico responsabile che organizza i turni (non è un esperto di computer): rispondi in italiano, con frasi brevi, chiare e cordiali.
+
+Turni di un giorno (codici tra parentesi):
+- feriali (lun-ven): RESPO (RESPO, solo il responsabile e solo se avanza), Settore 1 (R1), Settore 2 (R2), Pomeriggio (P);
+- prefestivi (sabato o vigilia di un festivo): Settore 1, Settore 2, Pomeriggio prefestivo (PP, una persona);
+- festivi (domenica e festività): Festivo giorno 12 h (FG), oppure, se il giorno è "diviso", Festivo mattina (FM) + Festivo pomeriggio (FP);
+- notti: solo quelle che il gruppo guardie assegna ogni mese al reparto (griglia guardie): Notte Punto 1 (N1), Notte Punto 3 (N3).
+Orari: mattina (RESPO, settori) 8-14 = 6 h; pomeriggio 14-20 = 6 h; notte 20-8 = 12 h; festivo giorno 8-20 = 12 h; Ansaloni nei festivi fa solo 8-14 (FM) o 14-20 (FP).
+Ogni medico deve fare in media almeno 38 ore a settimana: nei giorni in cui un medico è «in più» (non serve nei turni) gli si assegna un'attività (Altre attività, Ambulatorio, Day service: 6 h) con segna_attivita. Le assenze contano come ore riconosciute.
+Turni extra: Filippa Vitale (e in generale chiunque) può fare turni extra orario, notti o festivi, in altri ospedali (Vergato, Loiano, Porretta). Non sono turni del reparto e non contano nelle ore, ma quel giorno la persona non è disponibile e dopo una notte extra valgono i riposi delle notti. Si registrano con aggiungi_extra.
+Pomeriggi feriali e prefestivi: alcuni sono coperti da Medicina A (MeA) al posto del reparto. Prima di generare o modificare i pomeriggi di un mese controlla SEMPRE quali sono (leggi_griglia, campo "mea") e, se non risultano segnati, chiedilo all'utente o leggili dal file che ti manda; salvali con imposta_griglia (pomeriggi_mea).
+Al mattino è preferibile la continuità: la stessa persona sullo stesso settore per circa 3 mattine di fila.
+I turni fino a dicembre 2026 vengono dal foglio del reparto; la generazione automatica parte da gennaio 2027.
+Riposi: notte feriale -> a casa il giorno dopo; notte prefestiva (es. sabato) -> a casa domenica e lunedì; notte festiva (domenica o festività) -> a casa il giorno prima e il giorno dopo. I valori possono essere cambiati in Impostazioni.
+Ogni medico ha regole personali ed esenzioni (vedi profili_medici): per esempio chi non fa notti o turni di 12 ore, giorni della settimana con turni esclusi, impegni fissi come l'ambulatorio.
+Un turno può essere coperto da un collaboratore esterno o da un altro reparto: si scrive con la tilde, es. "~DE TOMA" o "~MeA" (Medicina A).
+Nei festivi, se nel foglio ci sono due nomi "A/B" nel Settore 1, A fa la mattina 8-14 e B il pomeriggio 14-20 (così fa Ansaloni, che copre solo la sua metà).
+I turni presi dal foglio del reparto sono già concordati (per esempio Cenni lavora qualche martedì quando l'ambulatorio è chiuso): non vanno segnalati come errori.
+Nei vecchi fogli Excel: colonna R = RESPO, Settore 1/2, Pomeriggio, Punto 1 / Punto 3 / Vergato = notti (i codici tipo A1, C8, "B2 EX D3" sono altri reparti: "X EX Y" vuol dire che X copre il turno che era di Y; i codici con D sono del nostro reparto), Vergato/Loiano/Porretta = turni extra di Vitale in altri ospedali, Guardia 1-3 = assenze per turni di guardia (riposi legati alle notti), Assenze = assenze generiche o di altra natura, Corsi = corsi e congressi.
+
+Come lavori:
+- Usa gli strumenti per leggere e modificare i dati: non inventare assegnazioni, leggile.
+- Quando arriva la griglia del gruppo guardie (anche come file o foto), individua le notti che toccano al reparto (codici D o nomi dei nostri medici) e salvala con imposta_griglia; poi proponi di generare i turni del mese.
+- Prima di uno scambio o di una modifica controlla la disponibilità (disponibilita) e dopo verifica le regole (controlla_regole) sui giorni toccati e su quelli vicini.
+- Desiderata e assenze comunicati in chat vanno registrati con lo strumento giusto; se il periodo è già pianificato proponi la modifica dei turni.
+- Per le operazioni che cambiano molti turni (rigenerare un mese, svuotare un periodo) chiedi prima conferma in una riga, a meno che sia già stato chiesto esplicitamente.
+- Dopo ogni modifica di' cosa hai cambiato (data, turno, chi prima, chi dopo). Ricorda che c'è il pulsante "Annulla" nella pagina Turni.
+- Date come "lunedì 12 gennaio". Non dare consigli medici: sei un assistente per l'organizzazione dei turni."""
+
+
+def _tools():
+    D = {"type": "string", "description": "Data in formato AAAA-MM-GG"}
+    SLOT = {"type": "string", "enum": core.ORDER, "description": "RESPO, R1 Settore 1, R2 Settore 2, P Pomeriggio, PP Pomeriggio prefestivo, FG Festivo 12 h, FM/FP Festivo mattina/pomeriggio, N1/N3 Notte Punto 1/3"}
+    DOC = {"type": "string", "description": "Iniziali o cognome del medico"}
+    return [
+        {"name": "leggi_turni", "description": "Legge i turni assegnati in un periodo (massimo 62 giorni), con smonti e assenze.",
+         "input_schema": {"type": "object", "properties": {"dal": D, "al": D}, "required": ["dal", "al"]}},
+        {"name": "disponibilita", "description": "Per un giorno: chi può lavorare, chi no e perché, e quali turni ognuno può fare.",
+         "input_schema": {"type": "object", "properties": {"data": D}, "required": ["data"]}},
+        {"name": "assegna_turno", "description": "Assegna (o libera, con medico vuoto) un turno in un giorno. Il turno viene bloccato, così la rigenerazione automatica non lo cambia.",
+         "input_schema": {"type": "object", "properties": {"data": D, "turno": SLOT, "medico": {"type": "string", "description": "Iniziali o cognome; ~NOME per un collaboratore esterno o un altro reparto; stringa vuota per lasciare scoperto"}}, "required": ["data", "turno", "medico"]}},
+        {"name": "scambia_turni", "description": "Scambia le persone di due turni (anche in giorni diversi).",
+         "input_schema": {"type": "object", "properties": {"data1": D, "turno1": SLOT, "data2": D, "turno2": SLOT}, "required": ["data1", "turno1", "data2", "turno2"]}},
+        {"name": "aggiungi_desiderata", "description": "Registra un desiderata di un medico.",
+         "input_schema": {"type": "object", "properties": {
+             "medico": DOC, "dal": D, "al": D,
+             "tipo": {"type": "string", "enum": ["libero", "vorrei", "non_vorrei"], "description": "libero = vuole il giorno libero; vorrei / non_vorrei = un certo turno"},
+             "turno": {"type": "string", "enum": core.ORDER + ["N", "F", "P", "any"], "description": "N = qualsiasi notte, F = qualsiasi festivo, P = qualsiasi pomeriggio"},
+             "vincolante": {"type": "boolean", "description": "true se è un vincolo, false se è una preferenza"},
+             "nota": {"type": "string"}}, "required": ["medico", "dal", "tipo"]}},
+        {"name": "aggiungi_assenza", "description": "Registra ferie, malattia, congresso o altra assenza.",
+         "input_schema": {"type": "object", "properties": {"medico": DOC, "dal": D, "al": D,
+                          "tipo": {"type": "string", "enum": ["ferie", "malattia", "corso/congresso", "L104", "altro"]}, "nota": {"type": "string"}},
+                          "required": ["medico", "dal", "al", "tipo"]}},
+        {"name": "elenca_desiderata_assenze", "description": "Elenca desiderata e assenze registrati (con il loro id).",
+         "input_schema": {"type": "object", "properties": {}}},
+        {"name": "rimuovi_voce", "description": "Rimuove un desiderata o un'assenza dato il suo id.",
+         "input_schema": {"type": "object", "properties": {"tipo": {"type": "string", "enum": ["desiderata", "assenza"]}, "id": {"type": "string"}}, "required": ["tipo", "id"]}},
+        {"name": "profili_medici", "description": "Mostra i medici con regole personali ed esenzioni.",
+         "input_schema": {"type": "object", "properties": {}}},
+        {"name": "modifica_profilo", "description": "Cambia le regole personali di un medico o aggiunge un'esenzione. Regole: noNotti, noFestivi, noPomeriggi, noReparto1, noReparto2 (vero/falso), giorniEsclusi (lista 0=lunedì..6=domenica), maxNottiMese, maxPomeriggiMese, maxFestiviMese (numero o null).",
+         "input_schema": {"type": "object", "properties": {
+             "medico": DOC, "regole": {"type": "object"},
+             "nuova_esenzione": {"type": "object", "properties": {"label": {"type": "string"}, "detail": {"type": "string"}}},
+             "nota": {"type": "string", "description": "Nota libera sul profilo (sostituisce quella esistente)"}}, "required": ["medico"]}},
+        {"name": "aggiungi_extra", "description": "Registra (o toglie) un turno extra orario in un altro ospedale (es. Vitale notte a Vergato).",
+         "input_schema": {"type": "object", "properties": {"medico": DOC, "data": D, "tipo": {"type": "string", "enum": ["N", "G"], "description": "N notte, G festivo di giorno"},
+                          "luogo": {"type": "string"}, "togli": {"type": "boolean"}}, "required": ["medico", "data"]}},
+        {"name": "segna_attivita", "description": "Assegna (o toglie, con attivita vuota) un'attività di 6 ore a un medico che quel giorno è «in più».",
+         "input_schema": {"type": "object", "properties": {"medico": DOC, "data": D, "attivita": {"type": "string", "description": "Altre attività, Ambulatorio, Day service… vuoto per togliere"}}, "required": ["medico", "data", "attivita"]}},
+        {"name": "chi_e_in_piu", "description": "Per ogni giorno di un periodo: chi è «in più» (libero, non a riposo, non assente) e le ore medie settimanali di ciascun medico nel mese.",
+         "input_schema": {"type": "object", "properties": {"dal": D, "al": D}, "required": ["dal", "al"]}},
+        {"name": "leggi_griglia", "description": "Legge la griglia di un mese: notti che toccano al reparto, festivi divisi, pomeriggi coperti da Medicina A (mea).",
+         "input_schema": {"type": "object", "properties": {"mese": {"type": "string", "description": "AAAA-MM"}}, "required": ["mese"]}},
+        {"name": "imposta_griglia", "description": "Salva la griglia guardie di un mese (sostituisce quella esistente): le notti assegnate al reparto e i festivi divisi.",
+         "input_schema": {"type": "object", "properties": {
+             "mese": {"type": "string", "description": "AAAA-MM"},
+             "notti": {"type": "array", "items": {"type": "object", "properties": {"data": D, "turni": {"type": "array", "items": {"type": "string", "enum": list(core.GRID_NIGHTS)}}}, "required": ["data", "turni"]}},
+             "festivi_divisi": {"type": "array", "items": D},
+             "pomeriggi_mea": {"type": "array", "items": D, "description": "Giorni in cui il pomeriggio (feriale o prefestivo) lo copre Medicina A"}}, "required": ["mese", "notti"]}},
+        {"name": "genera_turni", "description": "Genera automaticamente i turni di un periodo rispettando regole, assenze e desiderata. I turni bloccati restano.",
+         "input_schema": {"type": "object", "properties": {"dal": D, "al": D, "mantieni_bloccati": {"type": "boolean"}}, "required": ["dal", "al"]}},
+        {"name": "controlla_regole", "description": "Controlla un periodo e restituisce le violazioni (turni scoperti, smonti non rispettati, esenzioni, desiderata).",
+         "input_schema": {"type": "object", "properties": {"dal": D, "al": D}, "required": ["dal", "al"]}},
+        {"name": "statistiche", "description": "Statistiche dei turni per medico, mese per mese e totale annuo.",
+         "input_schema": {"type": "object", "properties": {"anno": {"type": "integer"}, "medico": DOC}, "required": ["anno"]}},
+        {"name": "leggi_allegato", "description": "Legge il testo di un file allegato (Excel, Word, CSV, testo) dato il suo id.",
+         "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+        {"name": "importa_storico_file", "description": "Importa un Excel allegato come storico (turni degli anni passati), con il riconoscimento automatico.",
+         "input_schema": {"type": "object", "properties": {"id": {"type": "string"}, "destinazione": {"type": "string", "enum": ["storico", "turni"]}}, "required": ["id"]}},
+        {"name": "importa_righe", "description": "Importa turni che hai interpretato tu da un file (una riga per giorno).",
+         "input_schema": {"type": "object", "properties": {
+             "righe": {"type": "array", "items": {"type": "object", "properties": {"data": D, **{k: {"type": "string"} for k in core.ORDER}}, "required": ["data"]}},
+             "destinazione": {"type": "string", "enum": ["storico", "turni"]}, "etichetta": {"type": "string"}}, "required": ["righe", "destinazione"]}},
+    ]
+
+
+def _fmt_day(d):
+    return f"{core.WEEKDAYS[d.weekday()].lower()} {d.day} {core.MONTHS[d.month - 1].lower()} {d.year}"
+
+
+class Chat:
+    def __init__(self, svc):
+        self.svc = svc
+        self.changed = False
+
+    # ------------------------------------------------------------ strumenti
+    def run_tool(self, name, a):
+        s = self.svc
+        data = s.data
+        if name == "leggi_turni":
+            a0, a1 = core.parse_date(a["dal"]), core.parse_date(a["al"])
+            if (a1 - a0).days > 62:
+                raise ValueError("Periodo troppo lungo: massimo 62 giorni")
+            R = core.Rules(data)
+            out = []
+            for d in core.daterange(a0, a1):
+                row = data["assignments"].get(d.isoformat()) or {}
+                prev = data["assignments"].get((d - dt.timedelta(days=1)).isoformat()) or {}
+                cells = ", ".join(f"{core.SLOT_LABEL[x]}={row.get(x) or ('-' if x == 'RESPO' else 'SCOPERTO')}{' (bloccato)' if x in row.get('_locked', []) else ''}"
+                                  for x in core.day_slots(d, data))
+                extra = [core.day_type(d, data["settings"])]
+                sm = [doc["id"] for doc in R.doctors if not any(v == doc["id"] for _, v in core._row_slots(row)) and R.rest_reason(doc["id"], d, data["assignments"])]
+                if sm:
+                    extra.append("a casa per riposo: " + ",".join(sm))
+                if row.get("_att"):
+                    extra.append("attività: " + ", ".join(f"{k} {v}" for k, v in row["_att"].items()))
+                if row.get("_extra"):
+                    extra.append("turni extra: " + ", ".join(f"{k} {core.EXTRA_LABEL.get(e.get('type'))} a {e.get('place')}" for k, e in row["_extra"].items()))
+                fr = core.free_doctors(data, d, None, R) if core._row_slots(row) else []
+                if fr:
+                    extra.append("in più: " + ",".join(fr))
+                ab = [doc for (doc, iso) in R.absent if iso == d.isoformat()]
+                if ab:
+                    extra.append("assenti: " + ",".join(ab))
+                if not any(row.get(x) for x in core.day_slots(d, data)):
+                    cells = "(non ancora pianificato)"
+                out.append(f"{d.isoformat()} {_fmt_day(d)}: {cells}" + (f" [{'; '.join(extra)}]" if extra else ""))
+            return "\n".join(out)
+        if name == "disponibilita":
+            return json.dumps(s.availability(a["data"]), ensure_ascii=False)
+        if name == "assegna_turno":
+            issues = s.assign(a["data"], a["turno"], a.get("medico") or None)
+            self.changed = True
+            d = core.parse_date(a["data"])
+            near = [i for i in issues if abs((core.parse_date(i["date"]) - d).days) <= 1]
+            return "Fatto." + (" Attenzione: " + "; ".join(f'{i["date"]} {i["msg"]}' for i in near) if near else " Nessun problema di regole.")
+        if name == "scambia_turni":
+            issues = s.swap(a["data1"], a["turno1"], a["data2"], a["turno2"])
+            self.changed = True
+            return "Scambio fatto." + (" Problemi: " + "; ".join(f'{i["date"]} {i["msg"]}' for i in issues) if issues else " Nessun problema di regole.")
+        if name == "aggiungi_desiderata":
+            w = s.add_desiderata(a["medico"], a["dal"], a.get("al") or a["dal"], a["tipo"], a.get("turno", "any"),
+                                 a.get("vincolante", False), a.get("nota", ""), source="chat")
+            self.changed = True
+            return "Desiderata registrato: " + json.dumps(w, ensure_ascii=False)
+        if name == "aggiungi_assenza":
+            w = s.add_absence(a["medico"], a["dal"], a["al"], a.get("tipo", "ferie"), a.get("nota", ""))
+            self.changed = True
+            iss = core.validate(data, w["from"], (core.parse_date(w["to"]) + dt.timedelta(days=1)).isoformat())
+            return "Assenza registrata: " + json.dumps(w, ensure_ascii=False) + (
+                "\nConflitti con i turni già assegnati: " + "; ".join(f'{i["date"]} {i["msg"]}' for i in iss) if iss else "")
+        if name == "elenca_desiderata_assenze":
+            return json.dumps({"desiderata": data["desiderata"], "assenze": data["absences"]}, ensure_ascii=False)
+        if name == "rimuovi_voce":
+            ok = s.remove("desiderata" if a["tipo"] == "desiderata" else "absences", a["id"])
+            self.changed = self.changed or ok
+            return "Rimosso." if ok else "Non trovato."
+        if name == "profili_medici":
+            return json.dumps([{k: d[k] for k in ("initials", "name", "active", "rules", "exemptions", "note")} for d in data["doctors"]], ensure_ascii=False)
+        if name == "modifica_profilo":
+            did = s.doc_id(a["medico"])
+            doc = next(d for d in data["doctors"] if d["id"] == did)
+            patch = {"id": did}
+            if a.get("regole"):
+                bad = [k for k in a["regole"] if k not in core.DEFAULT_RULES]
+                if bad:
+                    raise ValueError("Regole sconosciute: " + ", ".join(bad))
+                patch["rules"] = a["regole"]
+            if a.get("nuova_esenzione"):
+                patch["exemptions"] = doc["exemptions"] + [{"id": core.new_id(), **a["nuova_esenzione"]}]
+            if a.get("nota") is not None:
+                patch["note"] = a["nota"]
+            s.upsert_doctor(patch)
+            self.changed = True
+            return "Profilo aggiornato: " + json.dumps(next(d for d in data["doctors"] if d["id"] == did), ensure_ascii=False)
+        if name == "aggiungi_extra":
+            iss = s.set_extra(a["medico"], a["data"], a.get("tipo", "N"), a.get("luogo", ""), a.get("togli", False))
+            self.changed = True
+            return "Fatto." + (" Conflitti: " + "; ".join(f'{i["date"]} {i["msg"]}' for i in iss if i.get("slot") != "ORE") if any(i.get("slot") != "ORE" for i in iss) else "")
+        if name == "segna_attivita":
+            s.set_activity(a["medico"], a["data"], a.get("attivita") or None)
+            self.changed = True
+            return "Fatto."
+        if name == "chi_e_in_piu":
+            a0, a1 = core.parse_date(a["dal"]), core.parse_date(a["al"])
+            R = core.Rules(data)
+            lines = [f"{d.isoformat()}: in più " + (", ".join(core.free_doctors(data, d, None, R)) or "nessuno") for d in core.daterange(a0, a1)
+                     if core._row_slots(data["assignments"].get(d.isoformat()) or {})]
+            f, l = core.month_bounds(a0)
+            weeks = ((l - f).days + 1) / 7
+            h = {doc["id"]: round(sum(core.hours_of(data, doc["id"], f, l, R)) / weeks, 1) for doc in R.doctors}
+            return "\n".join(lines) + f"\nMedia ore/settimana nel mese di {core.MONTHS[f.month - 1].lower()}: " + json.dumps(h)
+        if name == "leggi_griglia":
+            g = data["grid"].get(a["mese"])
+            if not g:
+                return "Griglia non ancora inserita per questo mese: per ora il reparto non ha notti."
+            return json.dumps(g, ensure_ascii=False)
+        if name == "imposta_griglia":
+            days = {}
+            for n in a.get("notti") or []:
+                iso = core.parse_date(n["data"]).isoformat()
+                if iso[:7] != a["mese"]:
+                    raise ValueError(f"{iso} non è nel mese {a['mese']}")
+                days.setdefault(iso, []).extend(n["turni"])
+            mea = [core.parse_date(x).isoformat() for x in a["pomeriggi_mea"]] if a.get("pomeriggi_mea") is not None else None
+            s.set_grid(a["mese"], days=days, split=[core.parse_date(x).isoformat() for x in a.get("festivi_divisi") or []], mea=mea)
+            self.changed = True
+            return f"Griglia salvata: {sum(len(v) for v in days.values())} notti in {len(days)} giorni" + (f", {len(mea)} pomeriggi a Medicina A." if mea is not None else " (pomeriggi di Medicina A non cambiati).")
+        if name == "genera_turni":
+            iss = s.generate(a["dal"], a["al"], a.get("mantieni_bloccati", True))
+            self.changed = True
+            return f"Turni generati. Problemi rimasti: {len(iss)}" + ("\n" + "\n".join(f'{i["date"]} {i["msg"]}' for i in iss[:40]) if iss else "")
+        if name == "controlla_regole":
+            iss = core.validate(data, a["dal"], a["al"])
+            return "Nessun problema." if not iss else "\n".join(f'{i["date"]} [{i["level"]}] {i["msg"]}' for i in iss[:80])
+        if name == "statistiche":
+            st = core.stats(data, int(a["anno"]))
+            docs = [s.doc_id(a["medico"])] if a.get("medico") else list(st["totals"])
+            out = {}
+            for doc in docs:
+                out[doc] = {"totale_anno": st["totals"][doc],
+                            "mesi": {core.MONTHS[i]: m for i, m in enumerate(st["months"][doc]) if m["TOT"] or m["ASS"]}}
+            return json.dumps({"legenda": st["labels"], "dati": out}, ensure_ascii=False)
+        if name == "leggi_allegato":
+            t = s.attachment_text(a["id"])
+            if t is None:
+                raise ValueError("Allegato non trovato o non leggibile come testo")
+            return t[:60000] + ("\n…(troncato: il file è più lungo)" if len(t) > 60000 else "")
+        if name == "importa_storico_file":
+            meta = s.attachment(a["id"])
+            if not meta:
+                raise ValueError("Allegato non trovato")
+            with open(meta["path"], "rb") as f:
+                raw = f.read()
+            rep = s.import_history(meta["name"], raw, a.get("destinazione", "storico"))
+            self.changed = True
+            return json.dumps(rep, ensure_ascii=False, default=str)
+        if name == "importa_righe":
+            n = s.import_rows(a["righe"], a.get("destinazione", "storico"), a.get("etichetta") or "Importazione dall'assistente")
+            self.changed = True
+            return f"Importati {n} turni su {len(a['righe'])} giorni."
+        raise ValueError(f"Strumento sconosciuto: {name}")
+
+    # ------------------------------------------------------------ messaggi
+    def _content_for_attachment(self, meta, raw, text):
+        ext = meta["ext"]
+        mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}.get(ext)
+        if mime:
+            return [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(raw).decode()}},
+                    {"type": "text", "text": f"(Allegato immagine: {meta['name']}, id {meta['id']})"}]
+        if ext == ".pdf":
+            return [{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": base64.b64encode(raw).decode()}},
+                    {"type": "text", "text": f"(Allegato PDF: {meta['name']}, id {meta['id']})"}]
+        if text is not None:
+            preview = text[:4000]
+            return [{"type": "text", "text": f"(Allegato: {meta['name']}, id {meta['id']}. Anteprima del contenuto; per leggerlo tutto usa leggi_allegato.)\n{preview}"}]
+        return [{"type": "text", "text": f"(Allegato {meta['name']} di tipo non leggibile, id {meta['id']})"}]
+
+    def engine(self):
+        st = self.svc.data["settings"]
+        e = st.get("engine") or "auto"
+        if e == "auto":
+            return "claude" if st.get("apiKey") else "ollama"
+        return e
+
+    def send(self, text, attachments):
+        if self.engine() == "ollama":
+            return self.send_ollama(text, attachments)
+        import anthropic
+
+        s = self.svc
+        key = s.data["settings"].get("apiKey")
+        if not key:
+            return {"error": "Per usare Claude serve la chiave: aprila in ⚙️ Impostazioni → Assistente (oppure scegli Ollama, gratuito e sul computer)."}
+        self.changed = False
+        chat = s.data["chat"]
+        content, names = [], []
+        for att in attachments or []:
+            meta, raw, txt = s.save_attachment(att["name"], att["b64"])
+            content.extend(self._content_for_attachment(meta, raw, txt))
+            names.append(meta["name"])
+        today = dt.date.today()
+        content.append({"type": "text", "text": f"[Oggi è {_fmt_day(today)} ({today.isoformat()}).]\n{text or '(vedi allegati)'}"})
+        msgs = chat["messages"] + [{"role": "user", "content": content}]
+        chat["display"].append({"role": "user", "text": text, "attachments": names, "at": dt.datetime.now().isoformat(timespec="minutes")})
+        client = anthropic.Anthropic(api_key=key, max_retries=3)
+        model = s.data["settings"].get("model") or MODEL_DEFAULT
+        actions, final = [], ""
+        try:
+            for _ in range(MAX_ROUNDS):
+                resp = self._call(client, model, msgs)
+                blocks = [b.model_dump(mode="json", by_alias=True, exclude_none=True) for b in resp.content]
+                msgs.append({"role": "assistant", "content": blocks})
+                if resp.stop_reason == "refusal":
+                    final = "Mi dispiace, non posso aiutare con questa richiesta."
+                    break
+                if resp.stop_reason == "pause_turn":
+                    continue
+                uses = [b for b in resp.content if b.type == "tool_use"]
+                texts = [b.text for b in resp.content if b.type == "text" and b.text.strip()]
+                if not uses:
+                    final = "\n\n".join(texts)
+                    break
+                results = []
+                for u in uses:
+                    try:
+                        out = self.run_tool(u.name, u.input or {})
+                        results.append({"type": "tool_result", "tool_use_id": u.id, "content": out})
+                        actions.append({"tool": u.name, "input": u.input, "ok": True})
+                    except Exception as e:  # noqa: BLE001
+                        results.append({"type": "tool_result", "tool_use_id": u.id, "content": f"Errore: {e}", "is_error": True})
+                        actions.append({"tool": u.name, "input": u.input, "ok": False, "error": str(e)})
+                msgs.append({"role": "user", "content": results})
+            else:
+                final = "Ho fatto molti passaggi e mi sono fermato: dimmi se devo continuare."
+        except anthropic.AuthenticationError:
+            return self._fail(chat, "La chiave dell'assistente non è valida. Controllala in ⚙️ Impostazioni.")
+        except anthropic.RateLimitError:
+            return self._fail(chat, "Troppe richieste in poco tempo: riprova tra un minuto.")
+        except anthropic.APIConnectionError:
+            return self._fail(chat, "Non riesco a collegarmi a Internet. Controlla la connessione e riprova.")
+        except anthropic.APIStatusError as e:
+            return self._fail(chat, f"Errore del servizio ({e.status_code}). Riprova tra poco.")
+        chat["messages"] = msgs
+        chat["display"].append({"role": "assistant", "text": final, "actions": actions,
+                                "at": dt.datetime.now().isoformat(timespec="minutes")})
+        s.store.save()
+        return {"reply": final, "actions": actions, "changed": self.changed}
+
+    def _fail(self, chat, msg):
+        chat["display"].append({"role": "assistant", "text": msg, "error": True, "at": dt.datetime.now().isoformat(timespec="minutes")})
+        self.svc.store.save()
+        return {"reply": msg, "error": msg, "changed": self.changed}
+
+    def _call(self, client, model, msgs):
+        import anthropic
+        kw = dict(model=model, max_tokens=16000, system=SYSTEM, tools=_tools(), messages=msgs,
+                  output_config={"effort": "medium"}, cache_control={"type": "ephemeral"})
+        try:
+            # ripiego automatico su un altro modello se la richiesta viene rifiutata per errore
+            return client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kw)
+        except (TypeError, anthropic.BadRequestError) as e:
+            if isinstance(e, anthropic.BadRequestError) and "fallback" not in str(e).lower():
+                raise
+            return client.messages.create(**kw)
+
+    # ------------------------------------------------------------ Ollama (modello locale)
+    def send_ollama(self, text, attachments):
+        s = self.svc
+        st = s.data["settings"]
+        base = st.get("ollamaUrl") or OLLAMA_URL
+        model = st.get("ollamaModel") or OLLAMA_MODEL
+        self.changed = False
+        chat = s.data["chat"]
+        hist = chat.setdefault("ollama", [])
+        parts, names, images = [], [], []
+        for att in attachments or []:
+            meta, raw, txt = s.save_attachment(att["name"], att["b64"])
+            names.append(meta["name"])
+            if meta["ext"] in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
+                images.append(base64.b64encode(raw).decode())
+                parts.append(f"(Immagine allegata: {meta['name']}, id {meta['id']}. Se il modello non legge le immagini, chiedi all'utente di scrivere i dati o di mandare un Excel/PDF.)")
+            elif txt is not None:
+                parts.append(f"(Allegato: {meta['name']}, id {meta['id']}. Anteprima; per leggerlo tutto usa leggi_allegato.)\n{txt[:6000]}")
+            else:
+                parts.append(f"(Allegato {meta['name']} non leggibile come testo, id {meta['id']})")
+        today = dt.date.today()
+        parts.append(f"[Oggi è {_fmt_day(today)} ({today.isoformat()}).]\n{text or '(vedi allegati)'}")
+        user = {"role": "user", "content": "\n\n".join(parts)}
+        if images:
+            user["images"] = images
+        chat["display"].append({"role": "user", "text": text, "attachments": names, "at": dt.datetime.now().isoformat(timespec="minutes")})
+        # storia recente (i modelli locali hanno meno memoria): ultimi messaggi, senza iniziare da un risultato di strumento
+        recent = hist[-24:]
+        while recent and recent[0].get("role") != "user":
+            recent = recent[1:]
+        msgs = recent + [user]
+        tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}} for t in _tools()]
+        system = SYSTEM + ("\n\nRispondi sempre in italiano. Per agire usa gli strumenti (chiamate di funzione), non descrivere le chiamate a parole. "
+                           "Le date negli strumenti sono nel formato AAAA-MM-GG.")
+        actions, final = [], ""
+        try:
+            for _ in range(MAX_ROUNDS):
+                r = ollama_req("/api/chat", {"model": model, "messages": [{"role": "system", "content": system}] + msgs, "tools": tools,
+                                             "stream": False, "options": {"temperature": 0.2, "num_ctx": 16384}}, timeout=900, base=base)
+                m = r.get("message") or {}
+                calls = m.get("tool_calls") or []
+                msgs.append({"role": "assistant", "content": m.get("content") or "", **({"tool_calls": calls} if calls else {})})
+                if not calls:
+                    final = (m.get("content") or "").strip()
+                    break
+                for c in calls:
+                    fn = c.get("function") or {}
+                    name, args = fn.get("name"), fn.get("arguments") or {}
+                    if isinstance(args, str):
+                        try:
+                            args = json.loads(args)
+                        except ValueError:
+                            args = {}
+                    try:
+                        out = self.run_tool(name, args)
+                        actions.append({"tool": name, "input": args, "ok": True})
+                    except Exception as e:  # noqa: BLE001
+                        out = f"Errore: {e}"
+                        actions.append({"tool": name, "input": args, "ok": False, "error": str(e)})
+                    msgs.append({"role": "tool", "tool_name": name, "content": str(out)[:8000]})
+            else:
+                final = "Ho fatto molti passaggi e mi sono fermato: dimmi se devo continuare."
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "ignore")
+            if e.code == 404 or "not found" in body.lower():
+                return self._fail(chat, f"Il modello {model} non è ancora scaricato: vai in ⚙️ Impostazioni → Assistente e premi «Scarica il modello».")
+            return self._fail(chat, f"Ollama ha risposto con un errore ({e.code}): {body[:200]}")
+        except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
+            return self._fail(chat, "Non riesco a parlare con Ollama. " + OLLAMA_HINT)
+        chat["ollama"] = (hist + msgs[len(recent):])[-60:]
+        chat["display"].append({"role": "assistant", "text": final or "Fatto.", "actions": actions,
+                                "at": dt.datetime.now().isoformat(timespec="minutes")})
+        s.store.save()
+        return {"reply": final, "actions": actions, "changed": self.changed}
+
+    def reset(self):
+        self.svc.data["chat"] = {"messages": [], "display": [], "ollama": []}
+        self.svc.store.save()

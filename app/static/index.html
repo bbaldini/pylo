@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turni Medicina D</title>
+<link rel="icon" type="image/svg+xml" href="/pylo.svg">
+<link rel="stylesheet" href="/style.css?v=3">
+</head>
+<body>
+<aside id="sidebar">
+  <div class="brand">
+    <img src="/logo-ausl.svg" alt="AUSL Bologna" class="ausl">
+    <div class="app-name">Turni<br><b>Medicina D</b></div>
+    <div class="app-sub">10° piano Ala Lunga<br>Ospedale Maggiore · Bologna</div>
+  </div>
+  <nav>
+    <a class="side-item" href="#/turni" data-nav="turni"><span class="ico">📅</span><span>Turni</span></a>
+    <a class="side-item" href="#/griglia" data-nav="griglia"><span class="ico">🛡️</span><span>Griglia guardie</span></a>
+    <a class="side-item" href="#/medici" data-nav="medici"><span class="ico">👩‍⚕️</span><span>Medici e statistiche</span></a>
+    <a class="side-item" href="#/desiderata" data-nav="desiderata"><span class="ico">📝</span><span>Desiderata e assenze</span><span class="badge" id="des-n"></span></a>
+    <a class="side-item" href="#/storico" data-nav="storico"><span class="ico">📂</span><span>Storico Excel</span></a>
+    <a class="side-item" href="#/impostazioni" data-nav="impostazioni"><span class="ico">⚙️</span><span>Impostazioni</span></a>
+  </nav>
+  <button class="side-chat" id="side-chat" type="button"><span class="mini-pylo"></span><span>Chiedi a Pylo</span></button>
+  <div class="side-foot" id="side-foot"></div>
+</aside>
+
+<main id="main">
+  <header class="topbar">
+    <div class="crumb" id="crumb"></div>
+    <div class="top-actions">
+      <button class="btn ghost big" id="help-btn" title="Guida all'uso (F1)">❓ Guida</button>
+    </div>
+  </header>
+  <div class="page" id="view"></div>
+</main>
+
+<!-- Pylo: assistente -->
+<button id="pylo-fab" type="button" title="Chiedi a Pylo: cambi di turno, desiderata, file">
+  <span class="pylo-holder"></span>
+  <span class="fab-label">Chiedi a Pylo</span>
+</button>
+<section id="chat" hidden aria-label="Chat con Pylo">
+  <header class="chat-head">
+    <span class="pylo-holder small"></span>
+    <div><b>Pylo</b><div class="muted small">l'assistente dei turni</div></div>
+    <div class="spacer"></div>
+    <button class="icon-btn" id="chat-new" title="Nuova conversazione">🗒️</button>
+    <button class="icon-btn" id="chat-close" title="Chiudi">✕</button>
+  </header>
+  <div class="chat-body" id="chat-body"></div>
+  <div class="chat-files" id="chat-files"></div>
+  <form class="chat-form" id="chat-form">
+    <label class="icon-btn attach" title="Allega un file (Excel, PDF, foto, Word)">📎<input type="file" id="chat-file" multiple hidden></label>
+    <textarea id="chat-input" rows="2" placeholder="Scrivi qui… es. «Filippa vorrebbe libero il 24 dicembre»"></textarea>
+    <button class="btn primary" id="chat-send">Invia</button>
+  </form>
+</section>
+
+<div id="modal-root"></div>
+<div id="toast-root"></div>
+<div id="pop-root"></div>
+<div id="tour-root"></div>
+
+<script src="/app.js?v=3"></script>
+</body>
+</html>

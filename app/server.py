@@ -1,0 +1,260 @@
+"""Server locale (solo 127.0.0.1): pagine dell'app e API JSON."""
+import base64
+import datetime as dt
+import json
+import mimetypes
+import os
+import subprocess
+import sys
+import threading
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import core
+import excel_io
+from chat import Chat
+from service import Service
+
+HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
+STATIC = os.path.join(HERE, "static")
+
+
+def data_dir():
+    if os.environ.get("TURNI_DATA"):
+        return os.environ["TURNI_DATA"]
+    if sys.platform == "darwin":
+        base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
+    else:
+        base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    new, old = os.path.join(base, "TurniMedicinaD"), os.path.join(base, "TurniMedicinaA")
+    if not os.path.exists(new) and os.path.exists(old):       # vecchio nome della cartella dati
+        try:
+            os.rename(old, new)
+        except OSError:
+            return old
+    return new
+
+
+def documents_dir():
+    home = os.path.expanduser("~")
+    for name in ("Documents", "Documenti"):
+        p = os.path.join(home, name)
+        if os.path.isdir(p):
+            out = os.path.join(p, "Turni Medicina D")
+            os.makedirs(out, exist_ok=True)
+            return out
+    out = os.path.join(home, "Turni Medicina D")
+    os.makedirs(out, exist_ok=True)
+    return out
+
+
+def reveal(path):
+    try:
+        if sys.platform.startswith("win"):
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", path])
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def open_file(path):
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(path)  # noqa: S606
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class App:
+    def __init__(self):
+        self.svc = Service(data_dir())
+        self.chat = Chat(self.svc)
+        self.chat_lock = threading.Lock()
+
+    def route(self, method, path, q, body):
+        s = self.svc
+        if method == "GET":
+            if path == "/api/state":
+                return s.public_state()
+            if path == "/api/holidays":
+                return s.holidays(q.get("year", dt.date.today().year))
+            if path == "/api/validate":
+                return core.validate(s.data, q["from"], q["to"])
+            if path == "/api/stats":
+                return core.stats(s.data, int(q["year"]))
+            if path == "/api/availability":
+                return s.availability(q["date"])
+            if path == "/api/chat":
+                return s.data["chat"]["display"]
+            if path == "/api/ollama":
+                import chat as chatmod
+                return {**chatmod.ollama_status(s.data["settings"]), "engine": self.chat.engine()}
+            if path == "/api/rest":
+                R = core.Rules(s.data)
+                amap = s.data["assignments"]
+                out = {}
+                for d in core.daterange(q["from"], q["to"]):
+                    row = amap.get(d.isoformat()) or {}
+                    busy = {x for _, x in core._row_busy(row)}
+                    who = [doc["id"] for doc in R.doctors if doc["id"] not in busy and R.rest_reason(doc["id"], d, amap)]
+                    free = core.free_doctors(s.data, d, amap, R) if core._row_slots(row) else []
+                    if who or free:
+                        out[d.isoformat()] = {"rest": who, "free": free}
+                return out
+        if method == "POST":
+            b = body
+            if path == "/api/assign":
+                return s.assign(b["date"], b["slot"], b.get("doc"), b.get("lock", True), force=b.get("force", False))
+            if path == "/api/lock":
+                s.set_lock(b["date"], b["slot"], b["locked"]); return {"ok": True}
+            if path == "/api/note":
+                s.set_note(b["date"], b.get("note", "")); return {"ok": True}
+            if path == "/api/swap":
+                return s.swap(b["d1"], b["s1"], b["d2"], b["s2"])
+            if path == "/api/generate":
+                return s.generate(b["from"], b["to"], b.get("keepLocked", True))
+            if path == "/api/clear":
+                s.clear(b["from"], b["to"], b.get("keepLocked", True)); return {"ok": True}
+            if path == "/api/undo":
+                return {"undone": s.store.undo()}
+            if path == "/api/doctor":
+                s.upsert_doctor(b); return {"ok": True}
+            if path == "/api/doctor/delete":
+                s.delete_doctor(b["id"]); return {"ok": True}
+            if path == "/api/absence":
+                return s.add_absence(b["doc"], b["from"], b.get("to"), b.get("type", "ferie"), b.get("note", ""))
+            if path == "/api/desiderata":
+                return s.add_desiderata(b["doc"], b["from"], b.get("to"), b["kind"], b.get("slot", "any"), b.get("hard", False), b.get("note", ""))
+            if path == "/api/remove":
+                return {"ok": s.remove(b["coll"], b["id"])}
+            if path == "/api/settings":
+                s.set_settings(b); return {"ok": True}
+            if path == "/api/history/upload":
+                return s.import_history(b["name"], base64.b64decode(b["b64"]), b.get("target", "turni"))
+            if path == "/api/extra":
+                return s.set_extra(b["doc"], b["date"], b.get("type", "N"), b.get("place", ""), b.get("remove", False))
+            if path == "/api/activity":
+                s.set_activity(b["doc"], b["date"], b.get("activity")); return {"ok": True}
+            if path == "/api/grid":
+                return s.set_grid(b["month"], days=b.get("days"), split=b.get("split"), toggle=b.get("toggle"), mea=b.get("mea"))
+            if path == "/api/history/delete":
+                s.delete_history_file(b["id"]); return {"ok": True}
+            if path == "/api/export":
+                year = int(b["year"])
+                p = os.path.join(documents_dir(), f"Turni Medicina D {year}.xlsx")
+                try:
+                    excel_io.export_year(s.data, year, p)
+                except PermissionError:
+                    p = os.path.join(documents_dir(), f"Turni Medicina D {year} ({dt.datetime.now():%H%M%S}).xlsx")
+                    excel_io.export_year(s.data, year, p)
+                if b.get("open"):
+                    open_file(p)
+                else:
+                    reveal(p)
+                return {"path": p}
+            if path == "/api/backup/export":
+                p = os.path.join(documents_dir(), f"Backup turni {dt.datetime.now():%Y-%m-%d %H%M}.json")
+                with open(p, "w", encoding="utf-8") as f:
+                    json.dump(s.backup_json(), f, ensure_ascii=False, indent=1)
+                reveal(p)
+                return {"path": p}
+            if path == "/api/backup/import":
+                s.restore_json(json.loads(base64.b64decode(b["b64"]).decode("utf-8"))); return {"ok": True}
+            if path == "/api/chat":
+                with self.chat_lock:
+                    return self.chat.send(b.get("text", ""), b.get("attachments", []))
+            if path == "/api/ollama/pull":
+                import chat as chatmod
+                return chatmod.ollama_pull(s.data["settings"])
+            if path == "/api/chat/reset":
+                self.chat.reset(); return {"ok": True}
+            if path == "/api/open-data":
+                reveal(s.store.path); return {"ok": True}
+        raise KeyError(path)
+
+
+def make_handler(app):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+            if isinstance(body, (dict, list)) or body is None:
+                body = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _allowed(self, method):
+            """Solo la nostra pagina: niente richieste da altri siti o da nomi diversi da 127.0.0.1."""
+            host = (self.headers.get("Host") or "").split(":")[0]
+            if host not in ("127.0.0.1", "localhost"):
+                return False
+            origin = self.headers.get("Origin")
+            if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
+                return False
+            return method == "GET" or self.headers.get("X-Turni") == "1"
+
+        def _api(self, method):
+            u = urlparse(self.path)
+            if not self._allowed(method):
+                return self._send(403, {"error": "richiesta non ammessa"})
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            body = {}
+            if method == "POST":
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+            try:
+                self._send(200, app.route(method, u.path, q, body))
+            except KeyError as e:
+                if u.path.startswith("/api/") and str(e).strip("'") == u.path:
+                    self._send(404, {"error": "non trovato"})
+                else:
+                    traceback.print_exc()
+                    self._send(400, {"error": f"Dato mancante: {e}"})
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                self._send(500, {"error": f"Errore interno: {e}"})
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            if u.path.startswith("/api/"):
+                return self._api("GET")
+            rel = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
+            p = os.path.normpath(os.path.join(STATIC, rel))
+            if not p.startswith(os.path.normpath(STATIC)) or not os.path.isfile(p):
+                return self._send(404, b"not found", "text/plain")
+            ctype = mimetypes.guess_type(p)[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype in ("application/javascript", "image/svg+xml"):
+                ctype += "; charset=utf-8"
+            with open(p, "rb") as f:
+                self._send(200, f.read(), ctype)
+
+        def do_POST(self):
+            self._api("POST")
+
+    return H
+
+
+def serve(port=0):
+    mimetypes.add_type("application/javascript", ".js")
+    mimetypes.add_type("image/svg+xml", ".svg")
+    app = App()
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
+    httpd.daemon_threads = True
+    return httpd
+
+
+if __name__ == "__main__":
+    h = serve(int(os.environ.get("PORT", "8795")))
+    print(f"http://127.0.0.1:{h.server_address[1]}")
+    h.serve_forever()

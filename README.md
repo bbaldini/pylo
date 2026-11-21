@@ -1,0 +1,75 @@
+# Turni · Medicina D (10° piano Ala Lunga)
+
+App per preparare i turni del reparto (Ospedale Maggiore, AUSL di Bologna): turni giorno per giorno come nel foglio
+del reparto, griglia del gruppo guardie, desiderata e assenze, statistiche per medico e Pylo, l'assistente (il batterio
+verde) a cui chiedere cambi di turno, anche allegando file.
+
+## Scaricare l'app
+
+Le versioni pronte sono nella pagina **Releases** del repository (su GitHub, colonna a destra → *Releases* → l'ultima).
+Il repository è privato: per scaricare bisogna essere entrati in GitHub con un account che ha accesso.
+
+### Windows
+1. Scarica `TurniMedicinaD.exe`.
+2. Doppio clic. Se compare «Windows ha protetto il PC»: *Ulteriori informazioni* → *Esegui comunque* (l'app non è firmata).
+3. Conviene spostarla sul Desktop.
+
+### Mac (iMac)
+1. Controlla che Mac hai: menu  → *Informazioni su questo Mac*.
+   - «Chip Apple M1/M2/M3/M4» → scarica `TurniMedicinaD-mac-apple-silicon.zip`
+   - «Processore Intel» → scarica `TurniMedicinaD-mac-intel.zip`
+2. Apri lo zip (doppio clic): compare **Turni Medicina D**. Trascinalo nella cartella **Applicazioni**.
+3. La prima volta: tasto destro (o ctrl+clic) sull'app → **Apri** → **Apri**. L'app non è firmata da Apple, quindi la prima
+   volta il doppio clic viene bloccato; dopo si apre normalmente.
+   Se il Mac dice che l'app «è danneggiata»: apri *Terminale* e scrivi
+   `xattr -dr com.apple.quarantine "/Applications/Turni Medicina D.app"`, poi riprova.
+4. Serve macOS 12 o più recente.
+
+## Pylo, l'assistente: Ollama (gratuito) o Claude
+
+In ⚙️ *Impostazioni → Assistente* si sceglie il motore.
+
+- **Ollama** (consigliato): l'intelligenza artificiale gira sul computer, gratis e senza Internet; i dati non escono dal computer.
+  - Windows: installa da <https://ollama.com/download> (oppure, da PowerShell, `winget install Ollama.Ollama`). Parte da solo all'avvio.
+  - Mac: scarica da <https://ollama.com/download>, trascina **Ollama** in Applicazioni e aprilo (compare il lama nella barra in alto).
+  - Poi nell'app: *Impostazioni → Assistente → «Scarica il modello»* (qwen2.5:7b, circa 4,7 GB, una volta sola).
+    Servono almeno 8 GB di RAM (meglio 16).
+- **Claude** (Anthropic): via Internet, più bravo e legge anche foto e PDF; serve una chiave API (console.anthropic.com → API Keys)
+  e ogni messaggio ha un piccolo costo.
+
+## Dove sono i dati
+
+Tutto resta sul computer:
+- Windows: `%APPDATA%\TurniMedicinaD\turni.json`
+- Mac: `~/Library/Application Support/TurniMedicinaD/turni.json`
+
+Per portare i turni da un computer all'altro (per esempio dal PC all'iMac): *Impostazioni → Salva un backup* sul primo,
+*Ripristina un backup* sul secondo. Gli Excel esportati vanno in `Documenti/Turni Medicina D` (stesso formato del foglio
+del reparto: un foglio per mese più il RULLO).
+
+## Regole
+
+- Feriali (lun-ven): RESPO (solo LB, quando avanza), Settore 1, Settore 2 (8-14), Pomeriggio (14-20).
+- Prefestivi (sabato o vigilia): Settore 1, Settore 2, Pomeriggio prefestivo (una persona).
+- Festivi: Festivo giorno 8-20, oppure diviso 8-14 / 14-20 (per chi non fa 12 h, es. Ansaloni; nel foglio «ANSALONI/PARENTI»).
+- Notti 20-8: solo quelle che la griglia del gruppo guardie assegna al reparto (Punto 1, Punto 3).
+- Pomeriggi feriali e prefestivi coperti da Medicina A (MeA): si segnano in griglia e vanno controllati prima di generare.
+- Riposi (modificabili): notte feriale → a casa il giorno dopo; notte prefestiva → i due giorni dopo;
+  notte festiva → il giorno prima e il giorno dopo; notte extra in altro ospedale → il giorno dopo.
+- Turni extra orario in altri ospedali (Vitale: Vergato, Loiano, Porretta): non contano nelle ore del reparto.
+- Minimo 38 h/settimana di media: la colonna «In più» mostra chi avanza, per assegnargli attività (6 h).
+- Continuità delle mattine: blocchi di ~3 mattine sullo stesso settore. Rotazione come nel foglio RULLO.
+- Profili: esenzioni, settimana tipo (Cenni: ambulatorio il martedì, niente notte lun/mar), niente 12 h, limiti, note.
+- I turni presi dal foglio sono eccezioni concordate; la generazione automatica parte da gennaio 2027.
+
+## Per chi sviluppa
+
+```
+cd app && TURNI_DATA=/tmp/turni PORT=8817 python3 server.py      # interfaccia su http://127.0.0.1:8817
+powershell -ExecutionPolicy Bypass -File build_windows.ps1       # exe per Windows, in locale
+git tag v1.0.1 && git push origin v1.0.1                         # GitHub compila Windows + Mac e pubblica la Release
+```
+
+File in `app/`: `core.py` (calendario, regole, generatore, controlli, statistiche), `service.py` (operazioni sui dati),
+`chat.py` (Pylo: Claude API oppure Ollama, con gli stessi strumenti), `excel_io.py` (lettura del foglio del reparto ed export),
+`server.py` (server locale su 127.0.0.1), `main.py` (finestra nativa con pywebview), `static/` (interfaccia).
