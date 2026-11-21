@@ -16,6 +16,9 @@ import excel_io
 from chat import Chat
 from service import Service
 
+BROWSER_MODE = False
+LAST_PING = 0.0
+QUIT = threading.Event()
 HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
 
@@ -56,6 +59,8 @@ def reveal(path):
             subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
         elif sys.platform == "darwin":
             subprocess.Popen(["open", "-R", path])
+        else:
+            subprocess.Popen(["xdg-open", os.path.dirname(path)])
     except Exception:  # noqa: BLE001
         pass
 
@@ -66,6 +71,8 @@ def open_file(path):
             os.startfile(path)  # noqa: S606
         elif sys.platform == "darwin":
             subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path])
     except Exception:  # noqa: BLE001
         pass
 
@@ -79,8 +86,13 @@ class App:
     def route(self, method, path, q, body):
         s = self.svc
         if method == "GET":
+            if path == "/api/ping":
+                global LAST_PING
+                import time
+                LAST_PING = time.time()
+                return {"ok": True, "browser": BROWSER_MODE}
             if path == "/api/state":
-                return s.public_state()
+                return {**s.public_state(), "browserMode": BROWSER_MODE}
             if path == "/api/holidays":
                 return s.holidays(q.get("year", dt.date.today().year))
             if path == "/api/validate":
@@ -177,6 +189,8 @@ class App:
                 return chatmod.ollama_pull(s.data["settings"])
             if path == "/api/chat/reset":
                 self.chat.reset(); return {"ok": True}
+            if path == "/api/quit":
+                QUIT.set(); return {"ok": True}
             if path == "/api/open-data":
                 reveal(s.store.path); return {"ok": True}
         raise KeyError(path)

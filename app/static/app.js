@@ -1058,8 +1058,14 @@ async function startTour() {
 // ------------------------------------------------------------------ avvio
 document.addEventListener("keydown", e => { if (e.key === "F1") { e.preventDefault(); openGuide(); } });
 $("#help-btn").onclick = () => openGuide();
+setInterval(() => fetch("/api/ping").catch(() => {}), 15000);
+fetch("/api/ping").catch(() => {});
 (async () => {
   await load();
+  if (S.browserMode) $("#side-foot").after(h("button", { class: "btn", style: { margin: "6px" }, onclick: async () => {
+    if (!(await confirmBox("Chiudere Pylo?", "Pylo si chiude; i dati sono già salvati.", "Chiudi"))) return;
+    await api.post("/api/quit"); document.body.innerHTML = "<p style='padding:40px;font:18px sans-serif'>Pylo è chiuso. Puoi chiudere questa pagina.</p>";
+  } }, "⏻ Chiudi Pylo"));
   await initPylo();
   if (!location.hash) location.hash = "#/turni";
   await route();

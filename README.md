@@ -1,4 +1,13 @@
+<p align="center"><img src="docs/banner.png" alt="Pylo — turni della Medicina D" width="100%"></p>
+
 # Pylo — turni della Medicina D (10° piano Ala Lunga)
+
+<p align="center">
+  <a href="https://github.com/bbaldini/pylo/releases/latest/download/Pylo.exe"><b>⬇️ Windows</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/bbaldini/pylo/releases/latest/download/Pylo-mac-apple-silicon.zip"><b>⬇️ Mac (Apple M1–M4)</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/bbaldini/pylo/releases/latest/download/Pylo-mac-intel.zip"><b>⬇️ Mac (Intel)</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/bbaldini/pylo/releases/latest/download/Pylo-linux-x86_64.tar.gz"><b>⬇️ Linux</b></a>
+</p>
 
 **Pylo** è l'app per preparare i turni del reparto (Ospedale Maggiore, AUSL di Bologna): turni giorno per giorno come nel foglio
 del reparto, griglia del gruppo guardie, desiderata e assenze, statistiche per medico e Pylo, l'assistente (il batterio
@@ -25,6 +34,14 @@ Il repository è privato: per scaricare bisogna essere entrati in GitHub con un 
    `xattr -dr com.apple.quarantine "/Applications/Pylo.app"`, poi riprova.
 4. Serve macOS 12 o più recente.
 
+### Linux
+1. Scarica `Pylo-linux-x86_64.tar.gz` ed estrailo (doppio clic, oppure `tar xzf Pylo-linux-x86_64.tar.gz`).
+2. Nella cartella `Pylo-linux` lancia `./installa.sh`: Pylo compare nel menu delle applicazioni (e nel terminale come `pylo`).
+   In alternativa si avvia direttamente con `./Pylo`.
+3. Su Linux Pylo si apre nel browser predefinito. Per uscire: pulsante **⏻ Chiudi Pylo** in basso a sinistra
+   (oppure chiudi la pagina: si spegne da solo dopo un minuto e mezzo).
+4. Funziona sulle distribuzioni recenti a 64 bit (Ubuntu 22.04 o più nuove, Fedora, Debian 12…).
+
 ## Pylo, l'assistente: Ollama (gratuito) o Claude
 
 In ⚙️ *Impostazioni → Assistente* si sceglie il motore.
@@ -32,6 +49,7 @@ In ⚙️ *Impostazioni → Assistente* si sceglie il motore.
 - **Ollama** (consigliato): l'intelligenza artificiale gira sul computer, gratis e senza Internet; i dati non escono dal computer.
   - Windows: installa da <https://ollama.com/download> (oppure, da PowerShell, `winget install Ollama.Ollama`). Parte da solo all'avvio.
   - Mac: scarica da <https://ollama.com/download>, trascina **Ollama** in Applicazioni e aprilo (compare il lama nella barra in alto).
+  - Linux: `curl -fsSL https://ollama.com/install.sh | sh`.
   - Poi nell'app: *Impostazioni → Assistente → «Scarica il modello»* (qwen3.5:9b, circa 6,6 GB, una volta sola; risponde in uno-due minuti).
     Servono almeno 8 GB di RAM (meglio 16).
 - **Claude** (Anthropic): via Internet, più bravo e legge anche foto e PDF; serve una chiave API (console.anthropic.com → API Keys)
@@ -42,6 +60,7 @@ In ⚙️ *Impostazioni → Assistente* si sceglie il motore.
 Tutto resta sul computer:
 - Windows: `%APPDATA%\Pylo\turni.json`
 - Mac: `~/Library/Application Support/Pylo/turni.json`
+- Linux: `~/.config/Pylo/turni.json`
 
 Per portare i turni da un computer all'altro (per esempio dal PC all'iMac): *Impostazioni → Salva un backup* sul primo,
 *Ripristina un backup* sul secondo. Gli Excel esportati vanno in `Documenti/Turni Medicina D` (stesso formato del foglio

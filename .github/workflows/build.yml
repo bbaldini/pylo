@@ -30,6 +30,33 @@ jobs:
           name: windows
           path: dist/Pylo.exe
 
+  linux:
+    runs-on: ubuntu-22.04        # glibc vecchia: funziona anche sulle distribuzioni meno recenti
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dipendenze
+        run: python -m pip install openpyxl xlrd anthropic pypdf pyinstaller
+      - name: Compila Pylo (si apre nel browser)
+        run: >
+          pyinstaller --noconfirm --clean --onefile --name Pylo --exclude-module webview
+          --paths app --add-data "app/static:static"
+          --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io
+          --collect-submodules anthropic app/main.py
+      - name: Pacchetto
+        run: |
+          mkdir -p Pylo-linux
+          cp dist/Pylo linux/installa.sh Pylo-linux/
+          cp app/static/icon.png Pylo-linux/pylo.png
+          chmod +x Pylo-linux/Pylo Pylo-linux/installa.sh
+          tar czf Pylo-linux-x86_64.tar.gz Pylo-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: Pylo-linux-x86_64.tar.gz
+
   mac:
     strategy:
       matrix:
@@ -62,7 +89,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, mac]
+    needs: [windows, mac, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -74,6 +101,8 @@ jobs:
             out/windows/Pylo.exe
             out/mac-apple-silicon/Pylo-mac-apple-silicon.zip
             out/mac-intel/Pylo-mac-intel.zip
+            out/linux/Pylo-linux-x86_64.tar.gz
           body: |
             **Windows**: scarica `Pylo.exe` e aprilo con doppio clic.
             **Mac (iMac)**: scarica lo zip giusto per il tuo Mac ( menu  → Informazioni su questo Mac: "Chip Apple M…" = apple-silicon, "Processore Intel" = intel), poi segui le istruzioni nel README.
+            **Linux**: scarica `Pylo-linux-x86_64.tar.gz`, estrailo e lancia `./installa.sh` (Pylo si apre nel browser).

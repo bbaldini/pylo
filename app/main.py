@@ -31,9 +31,17 @@ def main():
     try:
         import webview
     except ImportError:
-        print(url)
+        webview = None
+    if webview is None or os.environ.get("PYLO_BROWSER"):
+        # senza finestra nativa (es. Linux): si apre nel browser e si chiude quando la pagina resta chiusa
+        server.BROWSER_MODE = True
+        print(f"Pylo è aperto su {url}  (chiudi la pagina o premi «Chiudi Pylo» per uscire)", flush=True)
         webbrowser.open(url)
-        threading.Event().wait()
+        import time
+        while not server.QUIT.wait(5):
+            if server.LAST_PING and time.time() - server.LAST_PING > 90:
+                break
+        httpd.shutdown()
         return
     webview.create_window("Pylo · Turni Medicina D · 10° piano Ala Lunga", url, width=1440, height=920, min_size=(1000, 680),
                           maximized=True, text_select=True)
