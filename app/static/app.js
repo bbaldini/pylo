@@ -208,7 +208,7 @@ async function renderTurni(view) {
   view.replaceChildren(
     h("div", { class: "toolbar" }, nav, h("button", { class: "btn", onclick: () => { UI.year = now.getFullYear(); UI.month = now.getMonth(); route(); } }, "Oggi"), seg,
       h("a", { class: "btn", href: "#/griglia" }, "🛡️ Griglia guardie")),
-    h("div", { class: "toolbar" }, genBtn, undoBtn, exportBtn, more),
+    h("div", { class: "toolbar" }, genBtn, undoBtn, exportBtn, more, mobileBtns(y, m, yearView)),
     gridBox, issueBox, legend, table);
   if (yearView && UI.jump) { const r = $(`tr[data-date="${UI.jump}"]`, view); if (r) r.scrollIntoView({ block: "center" }); UI.jump = null; }
 }
@@ -847,6 +847,7 @@ async function renderImpostazioni(view) {
     await busy("Ripristino…", async () => api.post("/api/backup/import", { b64: await fileB64(f) })); toast("Backup ripristinato"); refresh();
   } });
   view.replaceChildren(
+    mobileCard(),
     aiCard(st, key, model),
     activitiesCard(st),
     h("div", { class: "card" }, h("h2", {}, "📏 Regole generali"),
@@ -882,6 +883,129 @@ function restTable(st) {
   return h("div", {}, h("table", { class: "plain", style: { maxWidth: "640px" } }, h("thead", {}, h("tr", {}, h("th", {}, "Dopo il turno…"), h("th", {}, "giorni a casa prima"), h("th", {}, "giorni a casa dopo"))), h("tbody", {}, rows)),
     h("div", { class: "row", style: { marginTop: "6px" } }, h("button", { class: "btn", onclick: async () => { await api.post("/api/settings", { rest }); toast("Riposi salvati"); refresh(); } }, "Salva riposi"),
       h("span", { class: "muted small" }, "Es. notte del sabato: 2 giorni dopo = domenica e lunedì. Notte della domenica: 1 prima (sabato) e 1 dopo (lunedì).")));
+}
+
+// ------------------------------------------------------------------ PYLO MOBILE
+const fmtRangeD = (a, b) => a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(b)}`;
+// se arrivano richieste dai telefoni, il pulsante arancione si aggiorna da solo
+setInterval(async () => {
+  if (!S || !S.mobile || !S.mobile.enabled || document.hidden || $("#modal-root").children.length) return;
+  try {
+    const M = await api.get("/api/mobile");
+    if (M.open !== S.mobile.open || (M.lastSync && !S.mobile.lastSync)) { S.mobile = M; route(); }
+    else S.mobile = M;
+  } catch (e) { /* niente */ }
+}, 15000);
+function mobileBtns(y, m, yearView) {
+  const M = S.mobile || {};
+  if (!M.enabled) return [];
+  const out = [];
+  if (M.open) out.push(h("button", { class: "btn big orange", id: "prospetto-btn", title: "Cambi suggeriti per le richieste dai telefoni: la griglia non cambia finché non li applichi",
+    onclick: openProspetto }, "👁 Prospetto suggerito · " + M.open));
+  if (!yearView) {
+    const ym = `${y}-${pad(m + 1)}`;
+    const pub = (M.months || []).includes(ym);
+    const nome = `${MONTHS[m].toLowerCase()} ${y}`;
+    out.push(h("button", { class: "btn big", title: pub ? "Già sui telefoni: i cambi arrivano da soli" : "Manda i turni del mese ai telefoni dei medici",
+      onclick: async () => {
+        if (pub) {
+          const v = await modal("Turni sui telefoni", h("p", {}, `I turni di ${nome} sono già sui telefoni e si aggiornano da soli quando li cambi.`),
+            [{ label: "Ritira dai telefoni", value: "un", cls: "danger" }, { label: "Avvisa di nuovo il reparto", value: "again" }, { label: "Chiudi", value: null }]);
+          if (v === "un") { await api.post("/api/mobile/unpublish", { month: ym }); toast("Ritirati dai telefoni"); refresh(); }
+          if (v === "again") { await api.post("/api/mobile/publish", { month: ym }); toast("Annuncio inviato"); }
+          return;
+        }
+        if (!(await confirmBox(`Pubblicare i turni di ${nome}?`, "Ogni medico li vede sul telefono (con il PDF e il calendario) e riceve l'annuncio. Da qui in poi i cambi che fai arrivano da soli sui telefoni.", "📱 Pubblica"))) return;
+        await api.post("/api/mobile/publish", { month: ym }); toast(`Turni di ${nome} pubblicati sui telefoni`); refresh();
+      } }, pub ? "📱 Sui telefoni ✔" : "📱 Pubblica sui telefoni"));
+  }
+  return out;
+}
+
+async function openProspetto() {
+  const dec = {};
+  const body = h("div", { class: "prosp" });
+  let last = null;
+  async function draw() {
+    const p = last = await api.post("/api/prospetto", { decisions: dec });
+    const rows = p.items.flatMap(it => (it.decidable && dec[it.id] === "reject") ? [] : it.changes.map(c => h("tr", { class: !c.to && c.slot !== "RESPO" ? "hole" : "" },
+      h("td", {}, fmtDate(c.date)), h("td", {}, c.label), h("td", {}, h("s", { class: "muted" }, c.fromName)),
+      h("td", {}, c.to ? h("span", { class: "pill orange" }, c.toName) : c.slot === "RESPO" ? "—" : h("span", { class: "pill err" }, "scoperto")),
+      h("td", { class: "muted small" }, `${it.surname}, ${it.typeLabel.toLowerCase()}: ${c.why}`))));
+    const status = it => it.decidable ? (dec[it.id] === "approve" ? ["Approvata", ""] : dec[it.id] === "reject" ? ["Rifiutata", "err"] : [it.noFit ? "Da concordare" : "Da decidere", "warn"])
+      : it.type === "malattia" ? ["Malattia", "err"] : ["Approvata dal telefono", ""];
+    const cards = p.items.map(it => {
+      const [sl, sc] = status(it);
+      const pick = v => async () => { dec[it.id] = dec[it.id] === v ? undefined : v; await draw(); };
+      return h("div", { class: "prosp-req" + (it.noFit ? " flag" : "") + (it.type === "malattia" ? " sick" : "") },
+        h("div", { class: "row" }, h("b", {}, `${it.surname} · ${it.typeLabel}` + (it.kind ? ` (${it.kind.replace("_", " ")})` : "")), h("span", { class: "spacer" }), h("span", { class: "pill " + sc }, sl)),
+        h("div", { class: "small muted" }, fmtRangeD(it.from, it.to) + (it.note ? ` · «${it.note}»` : "")),
+        h("div", { class: "small" }, it.text),
+        it.type === "malattia" ? h("div", { class: "small muted" }, "Non si rifiuta. Pylo propone solo chi ha detto sì sul telefono: se manca qualcuno, chiedi al reparto dall'app o sistema a mano.") : null,
+        it.noFit && it.decidable ? h("div", { class: "small", style: { color: "#9a4a00" } }, `Nessuna soluzione con le regole: parlane con ${it.surname} prima di decidere.`) : null,
+        it.decidable ? h("div", { class: "row" },
+          h("button", { class: "btn" + (dec[it.id] === "approve" ? " primary" : ""), onclick: pick("approve") }, it.noFit ? "Approva comunque" : "Approva"),
+          h("button", { class: "btn danger" + (dec[it.id] === "reject" ? " on" : ""), onclick: pick("reject") }, "Rifiuta")) : null);
+    });
+    body.replaceChildren(
+      h("div", { class: "prosp-banner" }, h("div", {}, h("b", {}, "Prospetto temporaneo: la griglia definitiva non è ancora cambiata"),
+        h("div", { class: "small" }, "Pylo suggerisce i cambi per le richieste arrivate dai telefoni, con le regole di sempre (riposi, esenzioni, turni bloccati). Diventano definitivi solo con «Applica alla griglia»; puoi anche chiudere e sistemare a mano.")),
+        h("b", { class: "small", style: { whiteSpace: "nowrap" } }, `${p.changes} cambi` + (p.holes ? ` · ${p.holes} scoperti` : ""))),
+      h("div", { class: "prosp-grid" },
+        h("div", { class: "prosp-table" }, rows.length ? h("table", { class: "plain" }, h("thead", {}, h("tr", {}, ["Giorno", "Turno", "Ora", "Suggerito", "Perché"].map(x => h("th", {}, x)))), h("tbody", {}, rows))
+          : h("p", { class: "muted" }, "Nessun turno della griglia da cambiare.")),
+        h("div", { class: "prosp-side" }, cards)));
+  }
+  await busy("Preparo il prospetto…", draw);
+  const v = await modal("Prospetto suggerito", body, [{ label: "Chiudi il prospetto", value: null }, { label: "✔ Applica alla griglia e avvisa i medici", value: "apply", cls: "primary" }], { width: "min(1240px, 100%)", icon: "👁" });
+  if (v !== "apply") return;
+  const undecided = last.items.filter(i => i.decidable && !dec[i.id]).length;
+  if (undecided && !(await confirmBox("Alcune richieste non sono decise", `${undecided} richieste senza Approva/Rifiuta restano in attesa: applico solo le altre.`, "Applica"))) return;
+  const r = await busy("Applico i cambi…", () => api.post("/api/prospetto/apply", { decisions: dec }));
+  toast(`Fatto: ${r.applied} richieste sistemate. I telefoni si aggiornano tra pochi secondi.`);
+  refresh();
+}
+
+function mobileCard() {
+  const M = S.mobile || {};
+  const set = async patch => { try { await busy("Un attimo…", () => api.post("/api/mobile/settings", patch)); } finally { refresh(); } };
+  const card = h("div", { class: "card" }, h("h2", {}, "📱 Pylo Mobile (prova in rete locale)"),
+    h("label", { class: "switch" }, h("input", { type: "checkbox", checked: !!M.enabled, onchange: e => set({ enabled: e.target.checked }) }),
+      h("span", {}, "Attiva la web app per i telefoni dei medici", h("div", { class: "muted small" }, "Turni, calendario, PDF, annunci e richieste (ferie, malattia, desiderata, corsi) sul telefono di ognuno."))));
+  if (!M.enabled) return card;
+  const resp = h("select", { onchange: e => set({ responsabile: e.target.value }) }, S.doctors.filter(d => d.active).map(d => h("option", { value: d.id, selected: d.id === M.responsabile }, d.name)));
+  const invite = async d => {
+    const r = await busy("Preparo il codice…", () => api.post("/api/mobile/invite", { doc: d.id }));
+    const box = h("div", { class: "qr", html: (() => { const q = qrcode(0, "M"); q.addData(r.url); q.make(); return q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }); })() });
+    await modal(`Collega il telefono di ${d.name}`, h("div", { class: "row", style: { alignItems: "flex-start", gap: "24px", flexWrap: "wrap" } }, box,
+      h("div", { style: { flex: "1 1 280px" } },
+        h("ol", { style: { paddingLeft: "18px", margin: 0, lineHeight: 1.7 } },
+          h("li", {}, "Il telefono deve essere sulla stessa rete Wi-Fi di questo computer."),
+          h("li", {}, "Inquadra il QR con la fotocamera e apri il link, oppure apri ", h("b", {}, r.base), " e scrivi il codice:"),
+          h("li", { style: { listStyle: "none", fontSize: "28px", fontWeight: 700, letterSpacing: ".2em", margin: "6px 0" } }, r.code),
+          h("li", {}, "Su iPhone, in Safari: Condividi → «Aggiungi alla schermata Home»."),
+        ),
+        h("p", { class: "muted small" }, "Il codice vale 7 giorni e si usa una volta sola."))), [{ label: "Fatto" }], { width: "min(720px, 100%)" });
+    refresh();
+  };
+  card.append(
+    h("p", {}, "I telefoni si collegano a ", h("b", {}, M.url), ". Per ora funziona solo con il telefono sulla stessa rete Wi-Fi di questo computer, e il computer acceso con Pylo aperto. La prima volta Windows può chiedere il permesso: rispondi «Consenti» per le reti private."),
+    M.error ? h("p", {}, h("span", { class: "pill err" }, M.error)) : h("p", { class: "muted small" }, M.lastSync ? "Ultima sincronizzazione: " + M.lastSync.replace("T", " alle ") : "Sincronizzazione in corso…"),
+    h("div", { class: "row" }, h("label", { class: "field" }, "Responsabile (approva le richieste e scrive gli annunci)", resp),
+      h("button", { class: "btn", onclick: async () => { try { await busy("Sincronizzo…", () => api.post("/api/mobile/sync")); toast("Sincronizzato"); } finally { refresh(); } } }, "⟳ Sincronizza ora")),
+    h("h3", { style: { marginTop: "14px" } }, "Telefoni dei medici"),
+    h("div", {}, S.doctors.filter(d => d.active).map(d => {
+      const n = (M.linked || {})[d.id] || 0;
+      return h("div", { class: "list-item" }, chip(d.id), h("span", { style: { flex: 1 } }, d.name),
+        h("span", { class: "pill" + (n ? "" : " warn") }, n ? `${n} telefono${n > 1 ? "i" : ""} collegat${n > 1 ? "i" : "o"}` : "nessun telefono"),
+        h("button", { class: "btn", onclick: () => invite(d) }, "📲 Collega un telefono"),
+        n ? h("button", { class: "btn danger", onclick: async () => {
+          if (!(await confirmBox(`Scollegare ${d.name}?`, "I suoi telefoni non vedranno più i turni finché non li ricolleghi con un nuovo codice.", "Scollega", "danger"))) return;
+          await api.post("/api/mobile/revoke", { doc: d.id }); toast("Scollegato"); refresh();
+        } }, "Scollega") : null);
+    })),
+    h("p", { class: "muted small", style: { marginTop: "10px" } }, "Mesi sui telefoni: " + ((M.months || []).length ? M.months.map(x => MONTHS[+x.slice(5) - 1].toLowerCase() + " " + x.slice(0, 4)).join(", ") : "nessuno — pubblicali dalla pagina Turni con «📱 Pubblica sui telefoni».")));
+  return card;
 }
 
 // ------------------------------------------------------------------ PYLO (chat)

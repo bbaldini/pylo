@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 import core
 import excel_io
 from chat import Chat
+from mobile import Mobile
 from service import Service
 
 BROWSER_MODE = False
@@ -82,6 +83,7 @@ class App:
         self.svc = Service(data_dir())
         self.chat = Chat(self.svc)
         self.chat_lock = threading.Lock()
+        self.mobile = Mobile(self.svc)
 
     def route(self, method, path, q, body):
         s = self.svc
@@ -92,7 +94,7 @@ class App:
                 LAST_PING = time.time()
                 return {"ok": True, "browser": BROWSER_MODE}
             if path == "/api/state":
-                return {**s.public_state(), "browserMode": BROWSER_MODE}
+                return {**s.public_state(), "browserMode": BROWSER_MODE, "mobile": self.mobile.status()}
             if path == "/api/holidays":
                 return s.holidays(q.get("year", dt.date.today().year))
             if path == "/api/validate":
@@ -106,6 +108,8 @@ class App:
             if path == "/api/ollama":
                 import chat as chatmod
                 return {**chatmod.ollama_status(s.data["settings"]), "engine": self.chat.engine()}
+            if path == "/api/mobile":
+                return self.mobile.status()
             if path == "/api/rest":
                 R = core.Rules(s.data)
                 amap = s.data["assignments"]
@@ -189,6 +193,22 @@ class App:
                 return chatmod.ollama_pull(s.data["settings"])
             if path == "/api/chat/reset":
                 self.chat.reset(); return {"ok": True}
+            if path == "/api/mobile/settings":
+                self.mobile.set(b); return self.mobile.status()
+            if path == "/api/mobile/invite":
+                return self.mobile.invite(b["doc"])
+            if path == "/api/mobile/revoke":
+                self.mobile.revoke(b["doc"]); return {"ok": True}
+            if path == "/api/mobile/publish":
+                return self.mobile.publish(b["month"], b.get("announce", True))
+            if path == "/api/mobile/unpublish":
+                self.mobile.unpublish(b["month"]); return {"ok": True}
+            if path == "/api/mobile/sync":
+                self.mobile.sync(); return self.mobile.status()
+            if path == "/api/prospetto":
+                return self.mobile.prospetto(b.get("decisions") or {})
+            if path == "/api/prospetto/apply":
+                return self.mobile.apply(b.get("decisions") or {})
             if path == "/api/quit":
                 QUIT.set(); return {"ok": True}
             if path == "/api/open-data":

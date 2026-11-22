@@ -66,6 +66,28 @@ Per portare i turni da un computer all'altro (per esempio dal PC all'iMac): *Imp
 *Ripristina un backup* sul secondo. Gli Excel esportati vanno in `Documenti/Turni Medicina D` (stesso formato del foglio
 del reparto: un foglio per mese più il RULLO).
 
+## Pylo Mobile (web app per i telefoni) — prova in rete locale
+
+Ogni medico ha sul telefono i propri turni (anche in PDF e nel calendario del telefono), il calendario del team, gli annunci
+e le richieste: ferie, malattia, desiderata, corsi/congressi. Il responsabile approva o rifiuta dal telefono.
+
+1. In Pylo: *Impostazioni → Pylo Mobile → Attiva*. Pylo avvia un piccolo server (Pylo Hub) sulla porta 8790.
+   La prima volta Windows chiede il permesso di rete: «Consenti» per le reti private.
+2. Scegli il responsabile, poi per ogni medico *Collega un telefono*: compare un QR con un codice (vale 7 giorni, una volta sola).
+3. Il medico inquadra il QR con la fotocamera (telefono sulla **stessa rete Wi-Fi** del computer). Su iPhone, in Safari:
+   *Condividi → Aggiungi alla schermata Home* e Pylo diventa un'icona come un'app.
+4. In *Turni*, *📱 Pubblica sui telefoni* manda il mese a tutti con un annuncio; i cambi successivi arrivano da soli.
+
+Come funzionano le richieste:
+- **Malattia**: registrata subito, non si rifiuta. I turni non si spostano da soli: il responsabile chiede dal telefono chi può
+  coprire e i colleghi rispondono sì/no.
+- **Ferie, desiderata, corsi/congressi**: il responsabile approva o rifiuta (dal telefono o dal computer).
+- In tutti i casi la griglia cambia solo dal pulsante arancione **👁 Prospetto suggerito** in *Turni*: Pylo propone i cambi con
+  le regole di sempre (per la malattia solo tra chi ha detto sì); con *Applica alla griglia* diventano definitivi e arrivano ai telefoni.
+
+Per ora funziona solo con il computer acceso, Pylo aperto e i telefoni sulla stessa rete. Pylo Hub (`app/hub/hub.py`) può
+girare anche da solo su un server: `python -m hub.hub --port 8790 --admin-key CHIAVE` (dalla cartella `app`).
+
 ## Regole
 
 - Feriali (lun-ven): RESPO (solo LB, quando avanza), Settore 1, Settore 2 (8-14), Pomeriggio (14-20).
