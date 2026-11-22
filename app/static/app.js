@@ -95,12 +95,14 @@ async function load() {
 async function hol(year) { if (!HOL[year]) HOL[year] = await api.get("/api/holidays?year=" + year); return HOL[year]; }
 async function stats(year) { if (!STATS[year]) STATS[year] = await api.get("/api/stats?year=" + year); return STATS[year]; }
 const docById = id => S.doctors.find(d => d.id === id);
+const surname = d => (d ? d.name.trim().split(/\s+/).pop().toUpperCase() : "");   // come nel foglio del reparto: BALDINI
+const nm = id => { const d = docById(id); return d ? surname(d) : id; };
 function chip(id, extra) {
   if (!id) return h("span", { class: "empty-slot" }, "SCOPERTO");
   if (isExt(id)) return h("span", { class: "chip ext", title: "Collaboratore esterno / altro reparto: " + id.slice(1) }, id.slice(1, 12), extra || null);
   const d = docById(id);
   const c = d ? d.color : "#888";
-  return h("span", { class: "chip", style: { background: c + "22", color: c, borderColor: c + "55" }, title: d ? d.name : id }, id, extra || null);
+  return h("span", { class: "chip", style: { background: c + "22", color: c, borderColor: c + "55" }, title: d ? d.name : id }, d ? surname(d) : id, extra || null);
 }
 function avatar(d, size = 30) { return h("span", { class: "avatar", style: { background: d.color, width: size + "px", height: size + "px" } }, d.initials); }
 function isFest(dateStr, H) { const d = parseISO(dateStr); return d.getDay() === 0 || (S.settings.holidaysAsSunday && !!H[dateStr]); }
@@ -280,16 +282,16 @@ async function sheetByDay(from, to, H, issueMap, yearView, rest) {
       nights.length ? nights.map(s => h("span", { class: "night-item slot" + (issueMap[ds + "|" + s] ? (issueMap[ds + "|" + s].level === "error" ? " bad" : " warn") : ""),
         title: issueMap[ds + "|" + s]?.msg || SL[s], onclick: e => { e.stopPropagation(); pickForSlot(e.currentTarget, ds, s); } },
         h("span", { class: "mini-label" }, POST[s]), chip(row[s]))) : h("span", { class: "muted tiny" }, "guardie"),
-      extras.map(([k, e]) => h("span", { class: "extra-item", title: `Turno extra in altro ospedale: ${docById(k)?.name || k}, ${XLABEL[e.type] || ""} a ${e.place}` }, "⊕ ", k, " ", h("small", {}, (e.type === "G" ? "g " : "n ") + (e.place || "")))));
-    const att = Object.entries(row._att || {}).map(([k, v]) => `${k} ${v}`);
+      extras.map(([k, e]) => h("span", { class: "extra-item", title: `Turno extra in altro ospedale: ${docById(k)?.name || k}, ${XLABEL[e.type] || ""} a ${e.place}` }, "⊕ ", nm(k), " ", h("small", {}, (e.type === "G" ? "g " : "n ") + (e.place || "")))));
+    const att = Object.entries(row._att || {}).map(([k, v]) => `${nm(k)} ${v}`);
     rows.push(h("tr", { class: (t === "festivo" ? "fest " : t === "prefestivo" ? "pref " : "") + (ds === today ? "today" : ""), "data-date": ds },
       h("td", { class: "date" }, `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`),
       h("td", { class: "wd" }, WD[d.getDay()] + (H[ds] ? ` · ${H[ds]}` : "")),
       mid, nightTd,
       h("td", { class: "inpiu" }, ((rest[ds] || {}).free || []).map(id => h("span", { class: "free-chip", title: `${docById(id)?.name || id} è in più: clicca per assegnargli un'attività`,
-        onclick: e => { e.stopPropagation(); activityMenu(e.currentTarget, ds, id); } }, id + (row.RESPO === id ? " (R)" : "")))),
-      h("td", { class: "side", title: "A casa per riposo dopo (o prima di) una notte, un festivo o un turno extra" }, ((rest[ds] || {}).rest || []).join(", ")),
-      h("td", { class: "side" }, (absent[ds] || []).join(", ")),
+        onclick: e => { e.stopPropagation(); activityMenu(e.currentTarget, ds, id); } }, nm(id) + (row.RESPO === id ? " (R)" : "")))),
+      h("td", { class: "side", title: "A casa per riposo dopo (o prima di) una notte, un festivo o un turno extra" }, ((rest[ds] || {}).rest || []).map(nm).join(", ")),
+      h("td", { class: "side" }, (absent[ds] || []).map(nm).join(", ")),
       h("td", { class: "note", title: "Clicca per scrivere una nota", onclick: async () => {
         const v = await promptBox("Nota del " + fmtDate(ds), "Nota (es. riunione, sostituzione)", row._note || "");
         if (v !== null) { await api.post("/api/note", { date: ds, note: v }); refresh(); }
@@ -490,7 +492,7 @@ async function renderMedici(view) {
   // rotazione (come il foglio RULLO)
   const rot = st.rotation || {};
   const act = S.doctors.filter(d => d.active);
-  const rotTable = h("div", { class: "table-scroll" }, h("table", { class: "plain" }, h("thead", {}, h("tr", {}, h("th", {}, "Categoria"), act.map(d => h("th", {}, d.initials)), h("th", {}, "Tocca a"))),
+  const rotTable = h("div", { class: "table-scroll" }, h("table", { class: "plain" }, h("thead", {}, h("tr", {}, h("th", {}, "Categoria"), act.map(d => h("th", {}, surname(d))), h("th", {}, "Tocca a"))),
     h("tbody", {}, ROT_CATS.map(([cat, label]) => {
       const per = rot[cat] || {};
       const can = d => cat === "NFER" || cat === "NPF" ? !(d.rules.noNotti || d.rules.no12h) : cat === "FEST" ? !d.rules.noFestivi : cat === "PP" ? !d.rules.noPomeriggi : true;
@@ -665,7 +667,7 @@ async function renderDesiderata(view) {
 
 // ------------------------------------------------------------------ STORICO
 async function renderStorico(view) {
-  const target = h("select", {}, h("option", { value: "auto" }, "Automatico: i mesi passati nello storico, da questo mese in poi nei turni"),
+  const target = h("select", {}, h("option", { value: "auto" }, "Automatico: gli anni passati nello storico, l'anno in corso e i successivi nei turni"),
     h("option", { value: "storico" }, "Tutto nello storico (solo statistiche e rotazione)"), h("option", { value: "turni" }, "Tutto nei turni attuali"));
   const input = h("input", { type: "file", multiple: true, accept: ".xlsx,.xlsm,.xls,.csv", hidden: true, onchange: e => upload([...e.target.files]) });
   const drop = h("div", { class: "drop", id: "drop", onclick: () => input.click() }, h("div", { class: "big-ico" }, "📥"),

@@ -287,7 +287,7 @@ class Service:
         fid = core.new_id()
         with open(os.path.join(self.att_dir, fid + ".txt"), "w", encoding="utf-8") as f:
             f.write(excel_io.grids_to_text(grids))
-        cut = (self.data["settings"].get("generateFrom") or dt.date.today().replace(day=1).isoformat())[:10]
+        cut = dt.date.today().replace(month=1, day=1).isoformat()      # auto: dall'anno in corso in poi nei turni, gli anni prima nello storico
         n_hist = n_cur = 0
         with self.store.lock:
             self.store.snapshot(f"Importazione {name}")
