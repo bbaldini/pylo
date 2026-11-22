@@ -128,6 +128,7 @@ function renderJoin(v) {
     } catch (e) { toast(e.message, true); }
   };
   v.replaceChildren(h("div", { class: "col join", style: "gap:16px" },
+    h("img", { src: "/logo-ausl.svg", alt: "AUSL di Bologna", class: "ausl", style: "align-self:center;width:240px;max-width:80%;margin-bottom:12px" }),
     h("img", { src: "/icon-192.png", alt: "", class: "logo" }),
     h("h1", { style: "text-align:center" }, "Pylo"),
     h("p", { class: "sub", style: "text-align:center;margin:0" }, "I turni della Medicina D sul tuo telefono"),
@@ -185,6 +186,7 @@ function renderHome() {
   const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
   const standalone = window.navigator.standalone || matchMedia("(display-mode: standalone)").matches;
   const out = [
+    h("img", { src: "/logo-ausl.svg", alt: "AUSL di Bologna", style: "width:200px;max-width:60%;margin-bottom:-4px" }),
     h("div", { class: "between" },
       h("div", { class: "col" }, h("span", { class: "sub" }, cap(WD[new Date().getDay()]) + " " + new Date().getDate() + " " + MONTHS[new Date().getMonth()]),
         h("h1", {}, "Ciao, " + ME.doc.name.split(" ")[0])),
@@ -218,7 +220,7 @@ function renderHome() {
       a.body ? h("span", { class: "small", style: "color:var(--dim)" }, a.body) : null,
       h("span", { class: "tiny muted" }, `${a.author} · ${fmtDay(a.at)}`),
       a.kind === "turni" ? h("div", { class: "btns", style: "margin-top:6px" }, h("a", { class: "btn soft", href: "#turni", onclick: () => (UI.month = a.month) }, "I miei turni"),
-        h("a", { class: "btn", href: pdfUrl(a.month), target: "_blank", rel: "noopener" }, "PDF")) : null))))
+        h("button", { class: "btn", onclick: () => openPdf(a.month) }, "PDF")) : null))))
     : h("div", { class: "card empty" }, "Nessun annuncio."));
   const reqs = (ME.requests || []).slice(0, 3);
   if (reqs.length) {
@@ -234,6 +236,57 @@ async function answer(p, a) {
 
 // ------------------------------------------------------------------ I MIEI TURNI
 const pdfUrl = m => `/m/pdf?month=${m}&t=${encodeURIComponent(TOKEN)}`;
+// PDF dentro l'app, con «Indietro»: nell'app installata su iPhone un link normale non avrebbe modo di tornare
+function openPdf(month) {
+  closePdf(true);
+  const [y, m] = month.split("-").map(Number);
+  const name = `Turni ${MONTHS[m - 1]} ${y}.pdf`;
+  const save = async () => {
+    try {
+      const blob = await (await fetch(pdfUrl(month))).blob();
+      const file = new File([blob], name, { type: "application/pdf" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) return await navigator.share({ files: [file], title: name });
+      const a = h("a", { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove();
+    } catch (e) { if (e.name !== "AbortError") toast("Non riesco a salvare il PDF", true); }
+  };
+  const ov = h("div", { class: "pdfview", id: "pdfview", role: "dialog", "aria-label": name },
+    h("div", { class: "pdfbar" },
+      h("button", { class: "btn", onclick: () => history.back() }, ico("left", 18), "Indietro"),
+      h("b", { class: "small", style: "flex:1;text-align:center" }, `${cap(MONTHS[m - 1])} ${y}`),
+      h("button", { class: "btn primary", onclick: save }, ico("down", 18), "Salva")),
+    h("div", { class: "sheetwrap" }, monthSheet(month)));
+  document.body.append(ov);
+  history.pushState({ pdf: true }, "", location.href);
+}
+// il foglio del mese come nel PDF: colori dei medici, i propri turni riquadrati
+const SHEET_COLS = [["RESPO", ["RESPO"]], ["Settore 1", ["R1"]], ["Settore 2", ["R2"]], ["Pomeriggio", ["P", "PP"]], ["Festivo", ["FG", "FM", "FP"]], ["Notte P1", ["N1"]], ["Notte P3", ["N3"]]];
+function monthSheet(month) {
+  const [y, m] = month.split("-").map(Number);
+  const last = new Date(y, m, 0).getDate();
+  const fest = new Set(ME.festivi || []);
+  const me = ME.doc.surname;
+  const rows = [];
+  for (let d = 1; d <= last; d++) {
+    const k = `${month}-${pad(d)}`;
+    const dt = new Date(y, m - 1, d);
+    const info = ME.team[k] || { slots: [] };
+    const isF = dt.getDay() === 0 || fest.has(k) || info.fest;
+    rows.push(h("tr", { class: isF ? "f" : dt.getDay() === 6 ? "s" : "" },
+      h("td", {}, pad(d)), h("td", {}, WDS[dt.getDay()]),
+      SHEET_COLS.map(([, slots]) => {
+        const ss = info.slots.filter(s => slots.includes(s.slot));
+        if (!ss.length) return h("td", {});
+        const who = ss[0].who;
+        const c = (ME.colors || {})[who];
+        const mine = ss.some(s => s.who === me);
+        const txt = ss.map(s => (s.slot === "FM" ? "m. " : s.slot === "FP" ? "p. " : "") + s.who).join(" / ");
+        return h("td", { class: mine ? "mine" : "", style: c ? `background:${c}26;color:${darkHex(c)};${mine ? `outline:2px solid ${c};outline-offset:-2px` : ""}` : "" }, txt);
+      })));
+  }
+  return h("table", { class: "sheet" }, h("thead", {}, h("tr", {}, ["", ""].concat(SHEET_COLS.map(c => c[0])).map(x => h("th", {}, x)))), h("tbody", {}, rows));
+}
+function closePdf(silent) { const o = $("#pdfview"); if (o) o.remove(); }
+window.addEventListener("popstate", () => closePdf());
 function renderTurni() {
   const months = ME.months || [];
   if (!months.length) return [h("h1", {}, "I miei turni"), h("div", { class: "card empty" }, "Il responsabile non ha ancora pubblicato i turni.")];
@@ -259,7 +312,7 @@ function renderTurni() {
       h("div", { class: "stat" }, h("b", {}, tt.filter(isFest).length), h("span", {}, "festivi"))),
     h("div", { class: "btns" },
       h("a", { class: "btn primary", href: calUrl }, ico("calplus", 18), "Nel calendario"),
-      h("a", { class: "btn", href: pdfUrl(UI.month), target: "_blank", rel: "noopener" }, ico("down", 18), "PDF")),
+      h("button", { class: "btn", onclick: () => openPdf(UI.month) }, ico("down", 18), "PDF")),
     h("span", { class: "tiny muted", style: "margin-top:-8px" }, "«Nel calendario» aggiunge i tuoi turni al calendario del telefono, che si aggiorna da solo se cambiano."),
     list.length ? h("div", { class: "card list", style: "overflow:hidden" }, list.map(s => {
       const d = parseISO(s.date);
@@ -294,7 +347,7 @@ function renderTeam() {
     h("h2", {}, cap(WD[sel.getDay()]) + " " + sel.getDate() + " " + MONTHS[sel.getMonth()]),
     info && info.slots.length ? h("div", { class: "card list", style: "overflow:hidden" }, info.slots.map(s => h("div", { class: "item", style: s.who === me ? "background:var(--green-tint)" : "" },
       h("div", { class: "grow" }, h("b", {}, s.label), h("span", { class: "s" }, timeTxt(s.time))),
-      h("span", { class: "who" + (s.who === me ? " me" : "") }, s.who + (s.who === me ? " · tu" : "")))))
+      whoChip(s.who, s.who === me))))
       : h("div", { class: "card empty" }, "Turni non ancora pubblicati per questo giorno."),
     info && (info.absent.length || info.rest.length) ? h("h2", {}, "Fuori reparto") : null,
     info && (info.absent.length || info.rest.length) ? h("div", { class: "card list" },
@@ -302,6 +355,14 @@ function renderTeam() {
       info.rest.map(n => h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, n)), h("span", { class: "small muted", style: "font-weight:600" }, "riposo")))) : null,
     h("span", { class: "tiny muted" }, "Delle assenze dei colleghi vedi solo i giorni, non il motivo."),
   ];
+}
+
+const darkHex = c => c ? "#" + [1, 3, 5].map(i => Math.round(parseInt(c.slice(i, i + 2), 16) * 0.72).toString(16).padStart(2, "0")).join("") : "";
+function whoChip(name, mine) {
+  const c = (ME.colors || {})[name];
+  const dark = darkHex(c);
+  const st = c ? `background:${c}22;color:${dark};border:${mine ? 2 : 1}px solid ${c}${mine ? "" : "55"}` : "";
+  return h("span", { class: "who", style: st }, name + (mine ? " · tu" : ""));
 }
 
 // ------------------------------------------------------------------ RICHIESTE

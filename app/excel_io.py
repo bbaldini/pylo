@@ -30,6 +30,21 @@ def _light(hexcolor, amount=0.78):
     return f"{r:02X}{g:02X}{b:02X}"
 
 
+def _dark(hexcolor, k=0.72):
+    h = hexcolor.lstrip("#")
+    return "".join(f"{int(int(h[i:i + 2], 16) * k):02X}" for i in (0, 2, 4))
+
+
+def _doc_color(colors, value):
+    """Colore del medico nominato per primo nella cella (es. «BALDINI», «PARENTI/ANSALONI», «CENNI L104»)."""
+    if not value or not isinstance(value, str):
+        return None
+    for tok in re.split(r"[/,\s]+", value.upper()):
+        if tok in colors:
+            return colors[tok]
+    return None
+
+
 def _who(v):
     return v[1:] if core.is_ext(v) else (v or "")
 
@@ -64,6 +79,7 @@ def export_year(data, year, path):
     R = core.Rules(data)
     ward = (settings.get("wardName") or "Medicina D 10° piano Ala Lunga").replace(" · ", " ")
     S = lambda v: surname(data, v)
+    colors = {surname(data, d["id"]): d.get("color") for d in data["doctors"] if d.get("color")}
     for m in range(1, 13):
         first, last = core.month_bounds(dt.date(year, m, 1))
         ws = wb.create_sheet(f"{core.MONTHS[m - 1]} {year}")
@@ -134,7 +150,11 @@ def export_year(data, year, path):
                 cl.border = border
                 if c >= 3:
                     cl.alignment = center
-                if fest:
+                col = _doc_color(colors, cl.value) if c >= 3 else None
+                if col:                                    # colore del medico, come in Pylo
+                    cl.fill = PatternFill("solid", fgColor=_light(col))
+                    cl.font = Font(color=_dark(col), bold=True)
+                elif fest:
                     cl.fill = grey
         for i, w in enumerate([11, 6, 12, 18, 14, 14, 14, 12, 14, 12, 12, 22, 11, 11, 11, 15, 15, 16], 1):
             ws.column_dimensions[get_column_letter(i)].width = w

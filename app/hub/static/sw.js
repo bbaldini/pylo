@@ -1,6 +1,6 @@
 // Pylo Mobile: tiene in memoria l'app per aprirla anche senza rete (i dati restano quelli dell'ultima apertura).
-const CACHE = "pylo-v1";
-const SHELL = ["/", "/style.css?v=1", "/app.js?v=1", "/manifest.webmanifest", "/icon-192.png", "/icon-180.png"];
+const CACHE = "pylo-v3";
+const SHELL = ["/", "/style.css?v=3", "/app.js?v=3", "/manifest.webmanifest", "/icon-192.png", "/icon-180.png", "/logo-ausl.svg"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))));

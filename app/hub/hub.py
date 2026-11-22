@@ -184,7 +184,8 @@ class Hub:
                "announcements": sorted(st["announcements"], key=lambda a: a["at"], reverse=True)[:30],
                "requests": sorted([r for r in st["requests"] if r["doc"] == doc], key=lambda r: r["created"], reverse=True),
                "polls": polls, "syncedAt": st["syncedAt"], "calToken": self.cal_token(doc),
-               "doctors": {k: v["surname"] for k, v in st["doctors"].items()}}
+               "doctors": {k: v["surname"] for k, v in st["doctors"].items()},
+               "colors": {v["surname"]: v.get("color") for v in st["doctors"].values() if v.get("color")}}
         if d.get("responsabile"):
             reqs = sorted(st["requests"], key=lambda r: r["created"], reverse=True)
             out["admin"] = {
@@ -309,7 +310,8 @@ class Hub:
         if month not in self.st["months"]:
             raise ValueError("Mese non pubblicato")
         team = {k: v for k, v in self.st["team"].items() if k.startswith(month)}
-        return pdf.month_sheet(month, team, self.surname(doc), f"Turni {self.st['ward']}", set(self.st["festivi"]))
+        colors = {v["surname"]: v.get("color") for v in self.st["doctors"].values() if v.get("color")}
+        return pdf.month_sheet(month, team, self.surname(doc), f"Turni {self.st['ward']}", set(self.st["festivi"]), colors)
 
 
 # ---------------------------------------------------------------- HTTP

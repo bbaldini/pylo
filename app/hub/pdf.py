@@ -19,8 +19,15 @@ def _esc(s):
     return b.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
 
 
-def _text(x, y, s, size=8.5, bold=False):
-    return b"BT /%s %.1f Tf %.1f %.1f Td (%s) Tj ET\n" % (b"F2" if bold else b"F1", size, x, y, _esc(s))
+def _text(x, y, s, size=8.5, bold=False, rgb=None):
+    col = b"%.3f %.3f %.3f rg " % rgb if rgb else b""
+    return b"BT %s/%s %.1f Tf %.1f %.1f Td (%s) Tj ET\n" % (col, b"F2" if bold else b"F1", size, x, y, _esc(s))
+
+
+def _rgb(hexcolor, light=0.0):
+    h = (hexcolor or "#888888").lstrip("#")
+    c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return tuple(x + (1 - x) * light for x in c)
 
 
 def _width(s, size):
@@ -35,15 +42,16 @@ def _fit(s, width, size):
     return s
 
 
-def month_sheet(month, team, me_surname, title="Turni Medicina D", festivi=None):
+def month_sheet(month, team, me_surname, title="Turni Medicina D", festivi=None, colors=None):
     """month 'AAAA-MM'; team {iso: {"slots": [{"slot","who"}], "fest": bool}}; ritorna i byte del PDF."""
     y0, m0 = int(month[:4]), int(month[5:7])
     first = dt.date(y0, m0, 1)
     last = (first.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
     festivi = festivi or set()
+    colors = colors or {}
     ops = []
     ops.append(_text(MARGIN, H - MARGIN - 6, f"{title} — {MONTHS[m0 - 1]} {y0}", 15, True))
-    ops.append(_text(MARGIN, H - MARGIN - 22, f"Copia per {me_surname} · generato il {dt.date.today().strftime('%d/%m/%Y')} · in grassetto i tuoi turni", 8.5))
+    ops.append(_text(MARGIN, H - MARGIN - 22, f"Copia per {me_surname} · generato il {dt.date.today().strftime('%d/%m/%Y')} · in grassetto e riquadrati i tuoi turni", 8.5))
     top = H - MARGIN - 40
     rows = (last - first).days + 1
     rh = min(15.0, (top - MARGIN - 14) / (rows + 1))
@@ -68,6 +76,7 @@ def month_sheet(month, team, me_surname, title="Turni Medicina D", festivi=None)
         cells[0] = d.strftime("%d/%m")
         cells[1] = WD[d.weekday()] + (" · fest." if iso in festivi else "")
         bold = [False] * len(COLS)
+        tint = [None] * len(COLS)
         for s in info.get("slots", []):
             c = SLOT_COL.get(s["slot"])
             if c is None or not s.get("who"):
@@ -78,11 +87,18 @@ def month_sheet(month, team, me_surname, title="Turni Medicina D", festivi=None)
             cells[c] = (cells[c] + " / " + who) if cells[c] else who
             if s["who"] == me_surname:
                 bold[c] = True
+            if tint[c] is None and colors.get(s["who"]):
+                tint[c] = colors[s["who"]]
         if info.get("note"):
             cells[9] = info["note"]
         for i, txt in enumerate(cells):
+            if tint[i]:                                   # colore del medico, come in Pylo
+                ops.append(b"%.3f %.3f %.3f rg %.1f %.1f %.1f %.1f re f\n" % (*_rgb(tint[i], 0.80), xs[i], y - rh, COLS[i][1], rh))
             if txt:
-                ops.append(_text(xs[i] + 3, y - rh + 4, _fit(txt, COLS[i][1], 8.5), 8.5, bold[i]))
+                ops.append(_text(xs[i] + 3, y - rh + 4, _fit(txt, COLS[i][1], 8.5), 8.5, bold[i],
+                                 tuple(x * 0.72 for x in _rgb(tint[i])) if tint[i] else (0, 0, 0)))
+            if bold[i]:                                   # i tuoi turni: grassetto e bordo
+                ops.append(b"%.3f %.3f %.3f RG 1.4 w %.1f %.1f %.1f %.1f re S\n" % (*_rgb(tint[i] or "#00704a"), xs[i] + 1, y - rh + 1, COLS[i][1] - 2, rh - 2))
         y -= rh
         d += dt.timedelta(days=1)
     # griglia

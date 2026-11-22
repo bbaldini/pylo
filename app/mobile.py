@@ -153,7 +153,8 @@ class Mobile:
     # ------------------------------------------------------------ cosa vedono i telefoni
     def doctors_payload(self):
         resp = self.cfg.get("responsabile")
-        return {d["id"]: {"name": d["name"], "surname": surname_of(self.data, d["id"]), "responsabile": d["id"] == resp}
+        return {d["id"]: {"name": d["name"], "surname": surname_of(self.data, d["id"]), "responsabile": d["id"] == resp,
+                          "color": d.get("color") or "#5f7a2f"}
                 for d in self.data["doctors"] if d.get("active", True)}
 
     def publish_payload(self):
@@ -469,11 +470,15 @@ class Mobile:
         with self.svc.store.lock:
             c = self.cfg
             was = c["enabled"]
+            moved = any(k in patch and patch[k] != c.get(k) for k in ("port", "hubUrl"))
             for k in ("enabled", "responsabile", "port", "hubUrl"):
                 if k in patch:
                     c[k] = patch[k]
             self.svc.store.save()
-        if c["enabled"] and not was:
+        if c["enabled"] and was and moved:                  # porta o indirizzo cambiati: riavvio l'hub
+            self.stop()
+            self.start()
+        elif c["enabled"] and not was:
             self.start()
         elif was and not c["enabled"]:
             self.stop()

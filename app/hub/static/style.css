@@ -111,3 +111,15 @@ textarea.inp { padding: 10px 12px; min-height: 76px; resize: vertical; }
 .join .logo { width: 88px; height: 88px; border-radius: 22px; align-self: center; }
 .code { font-size: 26px; letter-spacing: .25em; text-align: center; text-transform: uppercase; font-weight: 700; }
 .offline { background: #fff4e6; color: #5a3a1a; border-radius: 10px; padding: 8px 12px; font-size: 13px; }
+
+/* PDF dentro l'app */
+.pdfview { position: fixed; inset: 0; z-index: 20; background: #525659; display: flex; flex-direction: column; }
+.pdfbar { display: flex; align-items: center; gap: 8px; background: #fff; border-bottom: 1px solid var(--line);
+  padding: calc(env(safe-area-inset-top) + 8px) 12px 8px; }
+.sheetwrap { flex: 1; overflow: auto; background: #fff; -webkit-overflow-scrolling: touch; padding-bottom: env(safe-area-inset-bottom); }
+.sheet { border-collapse: collapse; font-size: 12px; min-width: 640px; width: 100%; }
+.sheet th { position: sticky; top: 0; background: #e6f5ee; font-size: 11px; text-align: left; padding: 6px 5px; border-bottom: 1px solid #cfdcd5; }
+.sheet td { padding: 5px; border-bottom: 1px solid #eef2ef; border-right: 1px solid #f2f5f3; white-space: nowrap; font-weight: 600; }
+.sheet td:nth-child(-n+2) { color: var(--muted); font-weight: 500; }
+.sheet tr.f td:nth-child(-n+2) { background: #fdf0e6; } .sheet tr.s td:nth-child(-n+2) { background: #f4f4f4; }
+.sheet td.mine { font-weight: 800; }
