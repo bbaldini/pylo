@@ -1,7 +1,7 @@
 """Pylo Hub: il server a cui si collegano i telefoni (web app Pylo Mobile) e Pylo desktop.
 
 Per ora lo avvia Pylo desktop sul computer del reparto (rete locale). Lo stesso file può girare da solo su un
-server in cloud:  python -m hub.hub --port 8790 --data /percorso/dati --admin-key CHIAVE
+server in cloud:  python -m hub.hub --port 8810 --data /percorso/dati --admin-key CHIAVE
 
 Cosa contiene (solo il minimo che serve ai telefoni):
 - i medici (sigla, nome, cognome, chi è il responsabile);
@@ -433,7 +433,7 @@ def make_handler(hub):
     return H
 
 
-def serve(data_dir, admin_key, host="0.0.0.0", port=8790):
+def serve(data_dir, admin_key, host="0.0.0.0", port=8810):
     mimetypes.add_type("application/javascript", ".js")
     mimetypes.add_type("application/manifest+json", ".webmanifest")
     hub = Hub(data_dir, admin_key)
@@ -445,7 +445,7 @@ def serve(data_dir, admin_key, host="0.0.0.0", port=8790):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Pylo Hub")
-    ap.add_argument("--port", type=int, default=8790)
+    ap.add_argument("--port", type=int, default=8810)
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--data", default=os.path.join(os.getcwd(), "hub-dati"))
     ap.add_argument("--admin-key", default=os.environ.get("PYLO_HUB_KEY", ""))

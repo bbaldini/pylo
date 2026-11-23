@@ -44,7 +44,9 @@ def fmt_day(iso):
 def cfg_of(data):
     c = data["settings"].setdefault("mobile", {})
     c.setdefault("enabled", False)
-    c.setdefault("port", 8790)
+    c.setdefault("port", 8810)
+    if c["port"] == 8790:                     # vecchia porta: era la stessa di Passaporta
+        c["port"] = 8810
     c.setdefault("hubUrl", "")
     c.setdefault("months", [])
     if not c.get("adminKey"):
