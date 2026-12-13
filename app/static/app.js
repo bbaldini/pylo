@@ -596,15 +596,22 @@ function profileEditor(doc) {
     h("h3", { style: { marginTop: "14px" } }, "Note e regole nuove"), note);
 }
 
-async function addDoctor() {
-  const name = h("input", { type: "text", placeholder: "Nome Cognome" });
+async function addDoctor(prefill) {
+  const name = h("input", { type: "text", placeholder: "Nome Cognome", value: typeof prefill === "string" ? prefill : "" });
   const ini = h("input", { type: "text", placeholder: "es. MR", maxlength: 4, style: { width: "90px" } });
   name.oninput = () => { if (!ini.dataset.touched) ini.value = name.value.split(/\s+/).filter(Boolean).map(p => p[0]).join("").toUpperCase(); };
   ini.oninput = () => (ini.dataset.touched = 1);
+  if (name.value) name.oninput();
+  setTimeout(() => name.focus(), 50);
   const v = await modal("Nuovo medico", h("div", { class: "row" }, h("label", { class: "field", style: { flex: 1 } }, "Nome e cognome", name), h("label", { class: "field" }, "Iniziali", ini)),
     [{ label: "Annulla", value: null }, { label: "Aggiungi", value: "ok", cls: "primary" }]);
   if (v !== "ok") return;
-  try { await api.post("/api/doctor", { name: name.value, initials: ini.value }); UI.doc = ini.value.toUpperCase(); toast("Medico aggiunto"); refresh(); } catch (e) { toast(e.message, true); }
+  try {
+    const r = await api.post("/api/doctor", { name: name.value, initials: ini.value });
+    UI.doc = ini.value.toUpperCase();
+    toast(r.moved ? `Medico aggiunto: ${r.moved} turni già nel foglio ora sono suoi` : "Medico aggiunto. Ora imposta regole ed esenzioni nel suo profilo.");
+    if (typeof prefill === "string") await refresh(); else { location.hash = "#/medici"; refresh(); }
+  } catch (e) { toast(e.message, true); }
 }
 
 // ------------------------------------------------------------------ DESIDERATA E ASSENZE
@@ -671,20 +678,30 @@ async function renderStorico(view) {
     h("option", { value: "storico" }, "Tutto nello storico (solo statistiche e rotazione)"), h("option", { value: "turni" }, "Tutto nei turni attuali"));
   const input = h("input", { type: "file", multiple: true, accept: ".xlsx,.xlsm,.xls,.csv", hidden: true, onchange: e => upload([...e.target.files]) });
   const drop = h("div", { class: "drop", id: "drop", onclick: () => input.click() }, h("div", { class: "big-ico" }, "📥"),
-    h("div", { style: { fontSize: "17px", fontWeight: 600 } }, "Trascina qui gli Excel dei turni passati, oppure clicca per sceglierli"),
+    h("div", { style: { fontSize: "17px", fontWeight: 600 } }, "Trascina qui gli Excel dei turni, oppure clicca per sceglierli"),
     h("div", { class: "muted" }, "Formati: .xlsx, .xls, .csv — anche più file insieme"), input);
   drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
   drop.ondragleave = () => drop.classList.remove("over");
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); upload([...e.dataTransfer.files]); };
   async function upload(files) {
+    const newNames = [];
     for (const f of files) {
       const b64 = await fileB64(f);
       try {
         const r = await busy(`Leggo ${f.name}…`, () => api.post("/api/history/upload", { name: f.name, b64, target: target.value }));
         toast(r.placed ? `${f.name}: ${r.placed} turni in ${r.days} giorni, ${r.absences || 0} assenze` + (r.rullo ? `, rotazione (RULLO) letta` : "") : `${f.name}: non ho riconosciuto i turni. Prova a darlo a Pylo 💬`, !r.placed);
+        if (r.placed && r.external && r.external.length) newNames.push(...r.external);
       } catch (e) { /* già mostrato */ }
     }
-    refresh();
+    await refresh();
+    const names = [...new Set(newNames)];
+    if (names.length) {
+      const pick = await modal("Ci sono medici nuovi?",
+        h("div", {}, h("p", {}, "Nel file ci sono nomi che non sono tra i medici del reparto. Se qualcuno è un medico nuovo, cliccalo per aggiungerlo: i suoi turni del file diventano suoi. Gli altri restano collaboratori esterni."),
+          h("div", { class: "muted small" }, "Puoi farlo anche dopo, qui sotto nell'elenco dei file. Dopo aver aggiunto i medici nuovi conviene ricaricare lo stesso file: così l'app legge anche le loro notti e assenze.")),
+        [...names.slice(0, 12).map(n => ({ label: "＋ " + titleCase(n), value: n })), { label: "Nessuno, sono esterni", value: null }]);
+      if (pick) addDoctor(titleCase(pick));
+    }
   }
   const weight = h("input", { type: "range", min: 0, max: 3, step: 0.5, value: S.settings.historyWeight ?? 1, style: { width: "260px", accentColor: "#00a363" } });
   const wl = h("b", {}, "");
@@ -696,7 +713,7 @@ async function renderStorico(view) {
   for (const k of Object.keys(S.history)) years[k.slice(0, 4)] = (years[k.slice(0, 4)] || 0) + 1;
   const files = S.historyFiles.slice().reverse();
   view.replaceChildren(
-    h("div", { class: "card" }, h("h2", {}, "Carica gli Excel degli anni passati"),
+    h("div", { class: "card" }, h("h2", {}, "Carica gli Excel dei turni (anni passati o il foglio del mese nuovo, es. gennaio)"),
       h("p", { class: "muted" }, "Va bene il foglio del reparto così com'è (colonne R, Settore 1, Settore 2, Pomeriggio, Punto 1, Punto 3, Vergato, Guardia, Assenze, Corsi, e la scheda RULLO). L'app legge turni, notti del reparto, assenze e rotazione. I codici degli altri reparti (A1, C8, «B2 EX D3»…) vengono ignorati; i nomi che non sono medici del reparto sono collaboratori esterni."),
       h("div", { class: "row", style: { marginBottom: "12px" } }, h("label", { class: "field" }, "Dove metto i turni letti", target)), drop),
     h("div", { class: "card" }, h("h2", {}, "Quanto ispirarsi allo storico"),
@@ -710,10 +727,12 @@ async function renderStorico(view) {
           f.absences ? h("span", { class: "pill", style: { marginLeft: "4px" } }, `${f.absences} assenze`) : null,
           f.rullo ? h("span", { class: "pill", style: { marginLeft: "4px" } }, `RULLO: ${f.rullo} date`) : null,
           h("div", { class: "muted small" }, (f.from ? `dal ${fmtShort(f.from)} al ${fmtShort(f.to)} · ` : "") + "caricato il " + (f.imported || "").replace("T", " alle ")),
-          f.external && f.external.length ? h("div", { class: "small muted" }, "Collaboratori esterni / altri reparti riconosciuti: " + f.external.join(", ").toLowerCase()) : null),
+          f.external && f.external.length ? h("div", { class: "small muted", style: { marginTop: "4px" } }, "Nomi che non sono medici del reparto (collaboratori esterni). Se uno è un medico nuovo, cliccalo per aggiungerlo: ",
+            f.external.map(n => h("button", { class: "btn small", style: { margin: "2px" }, title: "Aggiungi " + n + " ai medici del reparto", onclick: () => addDoctor(titleCase(n)) }, "＋ " + titleCase(n)))) : null),
         h("button", { class: "btn danger", onclick: async () => { if (await confirmBox("Togliere il file?", `Tolgo dallo storico i turni e le assenze letti da ${f.name}. I turni finiti nei mesi correnti restano (si possono annullare con «↶ Annulla» o svuotare il mese).`, "Togli", "danger")) { await api.post("/api/history/delete", { id: f.id }); refresh(); } } }, "Togli")))
         : h("div", { class: "empty" }, "Ancora nessun file. Se il formato è particolare, allega l'Excel a Pylo 💬 e chiedigli di importarlo.")));
 }
+function titleCase(n) { return String(n).toLowerCase().replace(/(^|[\s'-])\S/g, c => c.toUpperCase()); }
 function fileB64(f) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(f); }); }
 
 // ------------------------------------------------------------------ ELENCO ATTIVITÀ
@@ -750,23 +769,29 @@ function aiCard(st, key, model) {
   const oModel = h("input", { type: "text", value: st.ollamaModel || "qwen3.5:9b", style: { width: "180px" } });
   const status = h("div", { class: "ollama-status muted" }, "Controllo Ollama…");
   const draw = async () => {
+    if (!status.isConnected && status.dataset.drawn) return;
+    status.dataset.drawn = 1;
     let o; try { o = await api.get("/api/ollama"); } catch (e) { o = { running: false }; }
-    const pulling = o.pull && o.pull.status === "in corso";
+    const su = o.setup || {};
+    const working = ["check", "install", "start", "pull"].includes(su.phase);
+    const bar = su.progress != null ? h("div", { class: "pbar" }, h("div", { style: { width: su.progress + "%" } })) : null;
     status.replaceChildren(
       h("div", {}, "Pylo ora usa: ", h("b", {}, o.engine === "ollama" ? "Ollama (sul computer)" : "Claude (Internet)")),
-      o.running ? h("div", { style: { color: "var(--green-dark)" } }, "✅ Ollama è attivo") : h("div", { style: { color: "var(--warn)" } }, "⚠️ Ollama non risponde: aprilo (su Windows parte da solo, su Mac apri l'app Ollama) oppure installalo da ollama.com"),
-      o.running ? (o.installed ? h("div", { style: { color: "var(--green-dark)" } }, `✅ Modello ${o.model} pronto`)
-        : h("div", {}, pulling ? h("span", {}, h("span", { class: "spinner" }), ` Sto scaricando ${o.model} (alcuni GB, può volerci un po')…`)
-          : h("button", { class: "btn primary", onclick: async () => { await api.post("/api/ollama/pull"); toast("Download avviato"); setTimeout(draw, 1500); } }, `⬇️ Scarica il modello ${o.model}`),
-          o.pull && o.pull.status === "errore" ? h("div", { class: "small", style: { color: "var(--danger)" } }, "Errore: " + o.pull.error) : null)) : null);
-    if (pulling) setTimeout(draw, 5000);
+      working ? h("div", {}, h("span", { class: "spinner" }), " ", su.message || "Preparo Ollama…", bar,
+        h("div", { class: "muted small" }, "Pylo installa Ollama e scarica il modello da solo: può volerci un po' (alcuni GB). Puoi continuare a usare l'app."))
+        : [o.running ? h("div", { style: { color: "var(--green-dark)" } }, "✅ Ollama è attivo") : h("div", { style: { color: "var(--warn)" } }, "⚠️ Ollama non è ancora pronto su questo computer."),
+          o.running && o.installed ? h("div", { style: { color: "var(--green-dark)" } }, `✅ Modello ${o.model} pronto`) : null,
+          su.phase === "error" ? h("div", { class: "small", style: { color: "var(--danger)" } }, "Errore: " + su.error) : null,
+          !(o.running && o.installed) ? h("button", { class: "btn primary", onclick: async () => { await api.post("/api/ollama/setup"); toast("Preparo Ollama…"); setTimeout(draw, 800); } },
+            o.running ? `⬇️ Scarica il modello ${o.model}` : "⬇️ Installa e avvia Ollama") : null]);
+    if (working) setTimeout(draw, 2000);
   };
   draw();
   return h("div", { class: "card", id: "settings-ai" }, h("h2", {}, "💬 Assistente Pylo"),
     h("div", { class: "row" }, h("label", { class: "field", style: { flex: 1 } }, "Motore dell'assistente", eng)),
     h("div", { class: "grid2", style: { marginTop: "12px" } },
       h("div", { class: "subcard" }, h("h3", {}, "🖥️ Ollama (consigliato, gratuito)"),
-        h("p", { class: "muted small" }, "Gira su questo computer: niente chiave, niente costi, i dati non escono dal PC. È un po' meno bravo di Claude e non legge le foto."),
+        h("p", { class: "muted small" }, "Gira su questo computer: niente chiave, niente costi, i dati non escono dal PC. Pylo lo installa e lo prepara da solo. È un po' meno bravo di Claude e non legge le foto."),
         h("div", { class: "row" }, h("label", { class: "field" }, "Modello", oModel), h("button", { class: "btn", onclick: async () => { await api.post("/api/settings", { ollamaModel: oModel.value.trim() }); toast("Salvato"); draw(); } }, "Salva")),
         status),
       h("div", { class: "subcard" }, h("h3", {}, "☁️ Claude (Anthropic)"),
@@ -1037,7 +1062,7 @@ async function openChat(prefill) {
 }
 const TOOL_LABEL = { leggi_turni: "📖 ha letto i turni", disponibilita: "🔎 ha controllato le disponibilità", assegna_turno: "✏️ ha cambiato un turno", scambia_turni: "🔁 ha scambiato due turni",
   aggiungi_desiderata: "📝 ha registrato un desiderata", aggiungi_assenza: "🏖️ ha registrato un'assenza", elenca_desiderata_assenze: "📋 ha letto i desiderata", rimuovi_voce: "🗑️ ha tolto una voce",
-  profili_medici: "👩‍⚕️ ha letto i profili", modifica_profilo: "🛡️ ha cambiato un profilo", genera_turni: "✨ ha generato i turni", controlla_regole: "✅ ha controllato le regole",
+  profili_medici: "👩‍⚕️ ha letto i profili", modifica_profilo: "🛡️ ha cambiato un profilo", aggiungi_medico: "👩‍⚕️ ha aggiunto un medico", genera_turni: "✨ ha generato i turni", controlla_regole: "✅ ha controllato le regole",
   statistiche: "📊 ha letto le statistiche", leggi_allegato: "📎 ha letto l'allegato", importa_storico_file: "📂 ha importato lo storico", importa_righe: "📂 ha importato dei turni", elenco_attivita: "📋 ha letto le attività", crea_attivita: "📋 ha aggiornato l'elenco delle attività", aggiungi_extra: "⊕ ha registrato un turno extra", segna_attivita: "📋 ha assegnato un'attività", chi_e_in_piu: "🔎 ha controllato chi è in più", leggi_griglia: "🛡️ ha letto la griglia guardie", imposta_griglia: "🛡️ ha salvato la griglia guardie" };
 function msgEl(m) {
   const acts = (m.actions || []).filter(a => !["leggi_turni", "disponibilita", "controlla_regole", "profili_medici", "elenca_desiderata_assenze", "leggi_allegato", "statistiche"].includes(a.tool) || !a.ok);
@@ -1056,6 +1081,26 @@ async function drawChat() {
     msgs.length ? null : h("div", { class: "suggest" }, sugg.map(s => h("button", { type: "button", onclick: () => { $("#chat-input").value = s; $("#chat-input").focus(); } }, s))),
     msgs.map(msgEl));
   body.scrollTop = body.scrollHeight;
+  ollamaBanner();
+}
+let _obTimer = null;
+async function ollamaBanner() {
+  clearTimeout(_obTimer);
+  const eng = S.settings.engine || "auto";
+  if (!(eng === "ollama" || (eng === "auto" && !S.settings.hasApiKey))) return;
+  let o; try { o = await api.get("/api/ollama"); } catch (e) { return; }
+  const body = $("#chat-body"); if (!body) return;
+  body.querySelector(".ollama-banner")?.remove();
+  const su = o.setup || {};
+  const working = ["check", "install", "start", "pull"].includes(su.phase);
+  if (o.running && o.installed && !working) return;
+  body.prepend(h("div", { class: "msg assistant ollama-banner" },
+    working ? [h("span", { class: "spinner" }), " Preparo il mio cervello sul computer: ", su.message || "…",
+      su.progress != null ? h("div", { class: "pbar" }, h("div", { style: { width: su.progress + "%" } })) : null,
+      h("div", { class: "muted small" }, "Succede una volta sola. Intanto puoi usare l'app normalmente.")]
+      : [su.phase === "error" ? "⚠️ Non sono riuscito a preparare Ollama: " + su.error : "⚠️ Ollama non è ancora pronto.", " ",
+        h("button", { class: "btn", onclick: async () => { await api.post("/api/ollama/setup"); setTimeout(ollamaBanner, 800); } }, "Riprova")]));
+  if (working) _obTimer = setTimeout(ollamaBanner, 3000);
 }
 async function sendChat() {
   const ta = $("#chat-input");

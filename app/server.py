@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 import core
 import excel_io
+import ollama_setup
 from chat import Chat
 from mobile import Mobile
 from service import Service
@@ -84,6 +85,9 @@ class App:
         self.chat = Chat(self.svc)
         self.chat_lock = threading.Lock()
         self.mobile = Mobile(self.svc)
+        st = self.svc.data["settings"]
+        if ollama_setup.wanted(st) and st.get("ollamaAuto", True) and not os.environ.get("PYLO_NO_OLLAMA"):
+            ollama_setup.ensure(st)          # installa/avvia Ollama e scarica il modello, in sottofondo
 
     def route(self, method, path, q, body):
         s = self.svc
@@ -107,7 +111,7 @@ class App:
                 return s.data["chat"]["display"]
             if path == "/api/ollama":
                 import chat as chatmod
-                return {**chatmod.ollama_status(s.data["settings"]), "engine": self.chat.engine()}
+                return {**chatmod.ollama_status(s.data["settings"]), "engine": self.chat.engine(), "setup": ollama_setup.status()}
             if path == "/api/mobile":
                 return self.mobile.status()
             if path == "/api/rest":
@@ -139,7 +143,7 @@ class App:
             if path == "/api/undo":
                 return {"undone": s.store.undo()}
             if path == "/api/doctor":
-                s.upsert_doctor(b); return {"ok": True}
+                return {"ok": True, **(s.upsert_doctor(b) or {})}
             if path == "/api/doctor/delete":
                 s.delete_doctor(b["id"]); return {"ok": True}
             if path == "/api/absence":
@@ -149,7 +153,10 @@ class App:
             if path == "/api/remove":
                 return {"ok": s.remove(b["coll"], b["id"])}
             if path == "/api/settings":
-                s.set_settings(b); return {"ok": True}
+                s.set_settings(b)
+                if ({"engine", "ollamaModel", "apiKey"} & set(b)) and ollama_setup.wanted(s.data["settings"]):
+                    ollama_setup.ensure(s.data["settings"])
+                return {"ok": True}
             if path == "/api/history/upload":
                 return s.import_history(b["name"], base64.b64decode(b["b64"]), b.get("target", "turni"))
             if path == "/api/extra":
@@ -188,9 +195,8 @@ class App:
             if path == "/api/chat":
                 with self.chat_lock:
                     return self.chat.send(b.get("text", ""), b.get("attachments", []))
-            if path == "/api/ollama/pull":
-                import chat as chatmod
-                return chatmod.ollama_pull(s.data["settings"])
+            if path in ("/api/ollama/pull", "/api/ollama/setup"):
+                return ollama_setup.ensure(s.data["settings"], force=True)
             if path == "/api/chat/reset":
                 self.chat.reset(); return {"ok": True}
             if path == "/api/mobile/settings":

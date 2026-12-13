@@ -242,10 +242,35 @@ class Service:
                     raise ValueError("Iniziali già usate da un altro medico")
                 r = dict(core.DEFAULT_RULES)
                 r.update(doc.get("rules") or {})
-                docs.append({"id": ini, "initials": ini, "name": doc["name"].strip(),
-                             "color": doc.get("color") or core.PALETTE[len(docs) % len(core.PALETTE)],
-                             "active": True, "rules": r, "exemptions": doc.get("exemptions", []), "note": doc.get("note", "")})
+                new = {"id": ini, "initials": ini, "name": doc["name"].strip(),
+                       "color": doc.get("color") or core.PALETTE[len(docs) % len(core.PALETTE)],
+                       "active": True, "rules": r, "exemptions": doc.get("exemptions", []), "note": doc.get("note", "")}
+                docs.append(new)
+                moved = self._claim_external(new)
+                self.store.save()
+                return {"id": ini, "moved": moved}
             self.store.save()
+        return {"id": doc.get("id")}
+
+    def _claim_external(self, doc):
+        """Un medico nuovo era già nei turni importati come esterno («~ROSSI»): da ora quei turni sono suoi."""
+        al = excel_io.doctor_aliases({"doctors": [doc]})
+        moved = 0
+        for coll in ("assignments", "history"):
+            for row in self.data[coll].values():
+                for k, v in list(row.items()):
+                    if not k.startswith("_") and core.is_ext(v) and v[1:].upper() not in ("MEA", "MEDICINA A") \
+                            and excel_io.match_doctors(v[1:], al):
+                        row[k] = doc["id"]
+                        moved += 1
+                ex = row.get("_extra")
+                if isinstance(ex, dict):
+                    for name in [n for n in ex if n not in (doc["id"],) and excel_io.match_doctors(n, al)]:
+                        ex[doc["id"]] = ex.pop(name)
+        for f in self.data.get("historyFiles", []):
+            if f.get("external"):
+                f["external"] = [n for n in f["external"] if not excel_io.match_doctors(n, al)]
+        return moved
 
     def delete_doctor(self, doc_id):
         with self.store.lock:

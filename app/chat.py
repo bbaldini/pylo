@@ -2,11 +2,11 @@
 import base64
 import datetime as dt
 import json
-import threading
 import urllib.error
 import urllib.request
 
 import core
+import ollama_setup
 
 MODEL_DEFAULT = "claude-opus-5-5"
 OLLAMA_URL = "http://127.0.0.1:11434"
@@ -14,9 +14,10 @@ OLLAMA_MODEL = "qwen3.5:9b"
 # strumenti per il modello locale: pochi e chiari (i modelli piccoli si confondono con troppe scelte)
 OLLAMA_TOOLS = ["leggi_turni", "chi_e_in_piu", "disponibilita", "assegna_turno", "scambia_turni", "segna_attivita",
                 "aggiungi_desiderata", "aggiungi_assenza", "aggiungi_extra", "leggi_griglia", "imposta_griglia",
-                "controlla_regole", "genera_turni", "statistiche", "leggi_allegato", "elenca_desiderata_assenze", "rimuovi_voce"]
+                "controlla_regole", "genera_turni", "statistiche", "leggi_allegato", "elenca_desiderata_assenze", "rimuovi_voce",
+                "aggiungi_medico", "modifica_profilo"]
 OLLAMA_HINT = ("Pylo usa Ollama, l'intelligenza artificiale che gira su questo computer. "
-               "Se non risponde: apri l'app Ollama (o installala da ollama.com) e controlla in ⚙️ Impostazioni → Assistente che il modello sia scaricato.")
+               "Pylo lo installa, lo avvia e scarica il modello da solo: l'avanzamento è in ⚙️ Impostazioni → Assistente.")
 
 
 def ollama_req(path, body=None, timeout=600, base=OLLAMA_URL):
@@ -27,9 +28,6 @@ def ollama_req(path, body=None, timeout=600, base=OLLAMA_URL):
         return json.loads(r.read().decode("utf-8") or "{}")
 
 
-_pull = {"model": None, "status": None, "error": None}
-
-
 def ollama_status(settings):
     base = settings.get("ollamaUrl") or OLLAMA_URL
     model = settings.get("ollamaModel") or OLLAMA_MODEL
@@ -37,27 +35,11 @@ def ollama_status(settings):
         tags = ollama_req("/api/tags", timeout=4, base=base)
         names = [m.get("name") for m in tags.get("models", [])]
         have = any(n == model or n.split(":")[0] == model or n == model + ":latest" for n in names)
-        return {"running": True, "models": names, "model": model, "installed": have, "pull": dict(_pull)}
+        return {"running": True, "models": names, "model": model, "installed": have}
     except Exception as e:  # noqa: BLE001
-        return {"running": False, "error": str(e), "model": model, "installed": False, "pull": dict(_pull)}
+        return {"running": False, "error": str(e), "model": model, "installed": False}
 
 
-def ollama_pull(settings):
-    """Scarica il modello in sottofondo (alcuni GB)."""
-    base = settings.get("ollamaUrl") or OLLAMA_URL
-    model = settings.get("ollamaModel") or OLLAMA_MODEL
-    if _pull["status"] == "in corso":
-        return dict(_pull)
-
-    def run():
-        _pull.update(model=model, status="in corso", error=None)
-        try:
-            ollama_req("/api/pull", {"model": model, "stream": False}, timeout=7200, base=base)
-            _pull["status"] = "completato"
-        except Exception as e:  # noqa: BLE001
-            _pull.update(status="errore", error=str(e))
-    threading.Thread(target=run, daemon=True).start()
-    return dict(_pull)
 MAX_ROUNDS = 14
 
 SYSTEM = """Sei Pylo, l'assistente dell'app Pylo per i turni della Medicina D (10° piano Ala Lunga, Ospedale Maggiore, AUSL di Bologna).
@@ -121,6 +103,8 @@ def _tools():
          "input_schema": {"type": "object", "properties": {"tipo": {"type": "string", "enum": ["desiderata", "assenza"]}, "id": {"type": "string"}}, "required": ["tipo", "id"]}},
         {"name": "profili_medici", "description": "Mostra i medici con regole personali ed esenzioni.",
          "input_schema": {"type": "object", "properties": {}}},
+        {"name": "aggiungi_medico", "description": "Aggiunge un medico nuovo al reparto (nome e cognome; iniziali facoltative, di solito le iniziali di nome e cognome). I turni già importati dove compariva come esterno diventano suoi. Dopo, chiedi all'utente le sue regole (notti, festivi, esenzioni) e salvale con modifica_profilo.",
+         "input_schema": {"type": "object", "properties": {"nome": {"type": "string"}, "iniziali": {"type": "string"}}, "required": ["nome"]}},
         {"name": "modifica_profilo", "description": "Cambia le regole personali di un medico o aggiunge un'esenzione. Regole: noNotti, noFestivi, noPomeriggi, noReparto1, noReparto2 (vero/falso), giorniEsclusi (lista 0=lunedì..6=domenica), maxNottiMese, maxPomeriggiMese, maxFestiviMese (numero o null).",
          "input_schema": {"type": "object", "properties": {
              "medico": DOC, "regole": {"type": "object"},
@@ -253,6 +237,12 @@ class Chat:
             return "Rimosso." if ok else "Non trovato."
         if name == "profili_medici":
             return json.dumps([{k: d[k] for k in ("initials", "name", "active", "rules", "exemptions", "note")} for d in data["doctors"]], ensure_ascii=False)
+        if name == "aggiungi_medico":
+            nome = a["nome"].strip()
+            ini = (a.get("iniziali") or "".join(p[0] for p in nome.split() if p)).strip().upper()
+            r = s.upsert_doctor({"name": nome, "initials": ini})
+            self.changed = True
+            return f"Aggiunto {nome} con iniziali {ini}." + (f" {r['moved']} turni già importati ora sono suoi." if r.get("moved") else "")
         if name == "modifica_profilo":
             did = s.doc_id(a["medico"])
             doc = next(d for d in data["doctors"] if d["id"] == did)
@@ -457,6 +447,9 @@ class Chat:
         model = st.get("ollamaModel") or OLLAMA_MODEL
         self.changed = False
         chat = s.data["chat"]
+        if ollama_setup.busy():
+            return self._fail(chat, "Sto ancora preparando Ollama sul computer (" + (ollama_setup.status().get("message") or "…")
+                              + "). Quando ha finito ti rispondo: riprova tra qualche minuto.")
         hist = chat.setdefault("ollama", [])
         parts, names, images = [], [], []
         for att in attachments or []:
@@ -527,10 +520,14 @@ Non dire di aver fatto una modifica se non hai chiamato lo strumento. Copia date
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "ignore")
             if e.code == 404 or "not found" in body.lower():
-                return self._fail(chat, f"Il modello {model} non è ancora scaricato: vai in ⚙️ Impostazioni → Assistente e premi «Scarica il modello».")
+                ollama_setup.ensure(st, force=True)
+                return self._fail(chat, f"Il modello {model} non è ancora sul computer: ho iniziato a scaricarlo da solo (alcuni GB, una volta sola). "
+                                        "L'avanzamento è in ⚙️ Impostazioni → Assistente. Riprova quando ha finito.")
             return self._fail(chat, f"Ollama ha risposto con un errore ({e.code}): {body[:200]}")
         except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
-            return self._fail(chat, "Non riesco a parlare con Ollama. " + OLLAMA_HINT)
+            ollama_setup.ensure(st, force=True)
+            return self._fail(chat, "Ollama non era pronto: lo sto installando e avviando da solo, poi scarico il modello. "
+                                    "L'avanzamento è in ⚙️ Impostazioni → Assistente. Riprova tra qualche minuto.")
         chat["ollama"] = (hist + msgs[len(recent):])[-60:]
         chat["display"].append({"role": "assistant", "text": final or "Fatto.", "actions": actions,
                                 "at": dt.datetime.now().isoformat(timespec="minutes")})

@@ -47,13 +47,24 @@ Il repository è privato: per scaricare bisogna essere entrati in GitHub con un 
 In ⚙️ *Impostazioni → Assistente* si sceglie il motore.
 
 - **Ollama** (consigliato): l'intelligenza artificiale gira sul computer, gratis e senza Internet; i dati non escono dal computer.
-  - Windows: installa da <https://ollama.com/download> (oppure, da PowerShell, `winget install Ollama.Ollama`). Parte da solo all'avvio.
-  - Mac: scarica da <https://ollama.com/download>, trascina **Ollama** in Applicazioni e aprilo (compare il lama nella barra in alto).
-  - Linux: `curl -fsSL https://ollama.com/install.sh | sh`.
-  - Poi nell'app: *Impostazioni → Assistente → «Scarica il modello»* (qwen3.5:9b, circa 6,6 GB, una volta sola; risponde in uno-due minuti).
-    Servono almeno 8 GB di RAM (meglio 16).
+  - **Non serve installare niente a mano**: al primo avvio Pylo scarica e installa Ollama da solo (per l'utente, senza
+    permessi di amministratore), lo avvia e scarica il modello (qwen3.5:9b, circa 6,6 GB, una volta sola).
+    L'avanzamento si vede nel pannello di Pylo e in *Impostazioni → Assistente*; intanto l'app si usa normalmente.
+  - Se qualcosa va storto, in *Impostazioni → Assistente* c'è il pulsante **«Installa e avvia Ollama»** per riprovare.
+  - Su Linux serve il programma `zstd` per estrarre Ollama (`sudo apt install zstd`); in alternativa
+    `curl -fsSL https://ollama.com/install.sh | sh`.
+  - Servono almeno 8 GB di RAM (meglio 16); risponde in uno-due minuti.
 - **Claude** (Anthropic): via Internet, più bravo e legge anche foto e PDF; serve una chiave API (console.anthropic.com → API Keys)
   e ogni messaggio ha un piccolo costo.
+
+## Mese nuovo e medici nuovi (tutto dall'app)
+
+1. **Medici nuovi**: *Medici → ＋ Aggiungi medico* (nome, cognome, iniziali), poi nel suo profilo le regole: notti, festivi,
+   esenzioni, giorni esclusi. Si può anche scrivere a Pylo: «aggiungi il dottor Marco Rossi, non fa le notti».
+2. **Turni del mese dal foglio del reparto** (per esempio gennaio): *Storico → trascina l'Excel*. Se nel file ci sono nomi che
+   non sono medici del reparto, l'app chiede se sono medici nuovi: un clic e vengono aggiunti, con i loro turni.
+   Dopo aver aggiunto i medici nuovi conviene ricaricare lo stesso file, così l'app legge anche notti e assenze.
+3. **Generare i turni** da gennaio 2027 in poi: *Turni → ✨ Genera turni di gennaio*, dopo aver inserito la griglia guardie del mese.
 
 ## Dove sono i dati
 
