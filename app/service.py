@@ -335,6 +335,7 @@ class Service:
                     row["_file"] = fid
                     self.data["history"][iso] = row
                     n_hist += 1
+            core._fix_vitale_luglio_2026(self.data)          # l'Excel ha «notte Spoke» tutti i giorni: restano i turni veri
             # griglia guardie dei mesi importati (le notti che toccavano al reparto)
             months = sorted({iso[:7] for iso in out})
             for ym in months:

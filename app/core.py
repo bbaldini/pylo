@@ -119,7 +119,7 @@ MCA_EX = [{"id": "over60", "label": "Esenzione over 60", "detail": "Niente notti
 
 def default_data():
     return {
-        "version": 6,
+        "version": 7,
         "doctors": [
             _doc("LB", "Lorenzo Baldini", DOC_COLORS["BALDINI"], {"faRespo": True}, note="Responsabile: fa il RESPO le mattine feriali in cui non serve altrove."),
             _doc("FV", "Filippa Vitale", DOC_COLORS["VITALE"], {"faEsterne": True}, note="Può fare turni extra orario (notti e festivi) negli ospedali spoke: Vergato, Loiano, Porretta."),
@@ -230,13 +230,15 @@ def migrate(d):
         for doc in d["doctors"]:
             if doc["id"] in has:
                 doc["rules"]["faEsterne"] = True
-        _fix_vitale_luglio_2026(d)
         d["version"] = 6
+    if d.get("version", 1) < 7:
+        _fix_vitale_luglio_2026(d)                  # v6 la saltava se luglio era stato toccato o reimportato
+        d["version"] = 7
     return d
 
 
 # Vitale, luglio 2026: l'import aveva messo «notte Spoke» tutti i giorni dal 12 al 25. Turni veri (dati dal reparto):
-# esterne istituzionali a Vergato + una guardia Similalp il 16. Si corregge solo se quei giorni sono ancora quelli dell'import.
+# esterne istituzionali a Vergato + una guardia Similalp il 16. Rimessi anche dopo ogni importazione Excel.
 VITALE_LUGLIO_2026 = {
     "2026-07-13": ("M", "ist"), "2026-07-14": ("G", "ist"), "2026-07-16": ("G", "alp"), "2026-07-17": ("N", "ist"),
     "2026-07-20": ("G", "ist"), "2026-07-21": ("M", "ist"), "2026-07-22": ("N", "ist"), "2026-07-24": ("M", "ist"),
@@ -245,26 +247,33 @@ VITALE_LUGLIO_2026 = {
 
 
 def _fix_vitale_luglio_2026(d):
+    """Mette i turni veri della Vitale dal 12 al 25 luglio 2026 (dati a mano dal reparto), sia nei turni sia nello
+    storico: toglie quello che c'era dei suoi turni esterni in quei giorni (es. «notte Spoke» dell'import Excel)."""
     fv = next((x["id"] for x in d["doctors"] if (x.get("name") or "").strip().upper().endswith("VITALE")), None)
-    rows = d.get("assignments", {})
     if not fv:
-        return
+        return False
     days = [(dt.date(2026, 7, 12) + dt.timedelta(days=i)).isoformat() for i in range(14)]
-    cur = [((rows.get(k) or {}).get("_extra") or {}).get(fv) for k in days]
-    if not any(cur) or any(e and "SPOKE" not in str(e.get("place") or "").upper() for e in cur):
-        return                                      # già sistemati a mano (o dati diversi): non si tocca nulla
-    for k in days:
-        row = rows.get(k)
-        if row and row.get("_extra"):
-            row["_extra"].pop(fv, None)
-            if not row["_extra"]:
-                row.pop("_extra")
-    for k, (typ, kind) in VITALE_LUGLIO_2026.items():
-        row = rows.setdefault(k, {})
-        row.setdefault("_extra", {})[fv] = {"type": typ, "place": "Vergato", "kind": kind}
-        for sl, x in list(row.items()):
-            if not sl.startswith("_") and x == fv:
-                row[sl] = None
+    stores = [d.setdefault("assignments", {}), d.setdefault("history", {})]
+    want = {k: {"type": t, "place": "Vergato", "kind": kd} for k, (t, kd) in VITALE_LUGLIO_2026.items()}
+    if all((((stores[0].get(k) or {}).get("_extra") or {}).get(fv) == want.get(k)) for k in days) \
+            and not any(fv in ((stores[1].get(k) or {}).get("_extra") or {}) for k in days):
+        return False                                # già a posto
+    for rows in stores:
+        for k in days:
+            row = rows.get(k)
+            if row and row.get("_extra"):
+                row["_extra"].pop(fv, None)
+                if not row["_extra"]:
+                    row.pop("_extra")
+    for k, e in want.items():
+        row = stores[0].setdefault(k, {})            # i turni prevalgono sullo storico (merged_map)
+        row.setdefault("_extra", {})[fv] = dict(e)
+        for rows in stores:
+            r = rows.get(k) or {}
+            for sl, x in list(r.items()):
+                if not sl.startswith("_") and x == fv:
+                    r[sl] = None
+    return True
 
 
 # ---------------------------------------------------------------- archivio
