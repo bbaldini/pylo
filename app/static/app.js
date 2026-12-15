@@ -843,6 +843,26 @@ async function renderGriglia(view) {
         t === "festivo" ? h("button", { class: "tog half" + ((g.split || []).includes(ds) ? " on" : ""), title: "Festivo diviso in mattina + pomeriggio", onclick: () => tog(ds, "SPLIT") }, "½")
           : h("button", { class: "tog mea" + ((g.mea || []).includes(ds) ? " on" : ""), title: "Pomeriggio coperto da Medicina A (MeA)", onclick: () => tog(ds, "MEA") }, "MeA", h("span", { class: "tog-who" }, "pom.")))));
   }
+  // file Excel del reparto (lo stesso dello Storico): le notti del reparto si leggono dalle colonne Punto 1 / Punto 3, senza Pylo
+  const gridFile = h("span", {}, h("input", { type: "file", accept: ".xlsx,.xlsm,.xls,.csv", hidden: true, onchange: async e => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    try {
+      const b64 = await fileB64(f);
+      const r = await busy(`Leggo ${f.name}…`, () => api.post("/api/grid/upload", { name: f.name, b64 }));
+      if (!r.months.length || !r.nights) toast(`${f.name}: non ho trovato le notti del reparto (colonne Punto 1 / Punto 3). Segnale qui sotto con un clic.`, true);
+      else {
+        const lbl = x => `${MONTHS[+x.month.slice(5) - 1].toLowerCase()} ${x.month.slice(0, 4)}`;
+        const here = r.months.find(x => x.month === ym);
+        const fm = here ? here.month : r.months[r.months.length - 1].month;          // resto sul mese aperto, se c'è nel file
+        const cur = r.months.find(x => x.month === fm);
+        toast(`Griglia guardie letta: ${lbl(cur)} ${cur.nights} notti al reparto` + (cur.mea ? `, ${cur.mea} pomeriggi MeA` : "")
+          + (r.months.length > 1 ? ` (in tutto ${r.months.length} mesi, da ${lbl(r.months[0])} a ${lbl(r.months[r.months.length - 1])})` : "") + ". Turni e assenze non sono cambiati.");
+        if (fm !== ym) { UI.year = +fm.slice(0, 4); UI.month = +fm.slice(5) - 1; }
+      }
+    } catch (err) { /* già mostrato */ }
+    await load(); route();
+  } }));
   const prevYm = iso(new Date(y, m - 1, 1)).slice(0, 7);
   const copyPrev = async () => {
     const pg = S.grid[prevYm];
@@ -864,7 +884,9 @@ async function renderGriglia(view) {
         " (quelle con il codice D, o con il nome di un vostro medico): ", h("b", {}, "P1"), " = Punto 1, ", h("b", {}, "P3"), " = Punto 3. ", h("b", {}, "MeA"), " = il pomeriggio di quel giorno lo copre Medicina A: controllalo sempre prima di generare. I turni extra negli ospedali spoke (Vergato, Loiano, Porretta) si aggiungono dalla colonna Notte della pagina Turni. Nei festivi, ",
         h("b", {}, "½"), " divide la giornata in mattina e pomeriggio (per chi non fa 12 ore)."),
       h("div", { class: "row" },
-        h("button", { class: "btn", onclick: () => openChat(`Ecco la griglia guardie di ${MONTHS[m].toLowerCase()} ${y}: segna le notti di Medicina D. `) }, "📎 Fai leggere il file della griglia a Pylo"),
+        gridFile,
+        h("button", { class: "btn", onclick: () => gridFile.querySelector("input").click() }, "📊 Carica il file Excel dei turni"),
+        h("button", { class: "btn", title: "Per una foto o un PDF della griglia", onclick: () => openChat(`Ecco la griglia guardie di ${MONTHS[m].toLowerCase()} ${y}: segna le notti di Medicina D. `) }, "📷 Foto o PDF: fallo leggere a Pylo"),
         h("button", { class: "btn", onclick: copyPrev }, "⧉ Copia lo schema del mese prima"),
         !g.set ? h("button", { class: "btn", onclick: async () => { await api.post("/api/grid", { month: ym, days: g.days || {} }); await load(); route(); } }, "✔ Segna come inserita") : null,
         h("a", { class: "btn primary", href: "#/turni" }, "Vai ai turni →"))),

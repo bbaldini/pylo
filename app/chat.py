@@ -459,7 +459,7 @@ class Chat:
                 images.append(base64.b64encode(raw).decode())
                 parts.append(f"(Immagine allegata: {meta['name']}, id {meta['id']}. Se il modello non legge le immagini, chiedi all'utente di scrivere i dati o di mandare un Excel/PDF.)")
             elif txt is not None:
-                parts.append(f"(Allegato: {meta['name']}, id {meta['id']}. Anteprima; per leggerlo tutto usa leggi_allegato.)\n{txt[:6000]}")
+                parts.append(f"(Allegato: {meta['name']}, id {meta['id']}. Anteprima; per leggerlo tutto usa leggi_allegato.)\n{txt[:3000]}")
             else:
                 parts.append(f"(Allegato {meta['name']} non leggibile come testo, id {meta['id']})")
         today = dt.date.today()
@@ -523,6 +523,12 @@ Non dire di aver fatto una modifica se non hai chiamato lo strumento. Copia date
                 ollama_setup.ensure(st, force=True)
                 return self._fail(chat, f"Il modello {model} non è ancora sul computer: ho iniziato a scaricarlo da solo (alcuni GB, una volta sola). "
                                         "L'avanzamento è in ⚙️ Impostazioni → Assistente. Riprova quando ha finito.")
+            if "context length" in body.lower() or "prompt is longer" in body.lower():
+                chat["ollama"] = []            # la conversazione era diventata troppo lunga per il modello: si riparte puliti
+                return self._fail(chat, "Il testo era troppo lungo per l'assistente sul computer (Ollama), così ho svuotato la sua memoria "
+                                        "della conversazione: riprova pure.\n\nPer i file Excel dei turni non serve l'assistente: "
+                                        "in 🛡️ Griglia guardie usa «📊 Carica il file Excel dei turni» (legge solo le notti del reparto), "
+                                        "in 📂 Storico Excel caricalo per avere anche turni e assenze.")
             return self._fail(chat, f"Ollama ha risposto con un errore ({e.code}): {body[:200]}")
         except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
             ollama_setup.ensure(st, force=True)

@@ -157,6 +157,8 @@ class App:
                 if ({"engine", "ollamaModel", "apiKey"} & set(b)) and ollama_setup.wanted(s.data["settings"]):
                     ollama_setup.ensure(s.data["settings"])
                 return {"ok": True}
+            if path == "/api/grid/upload":
+                return s.import_grid(b["name"], base64.b64decode(b["b64"]))
             if path == "/api/history/upload":
                 return s.import_history(b["name"], base64.b64decode(b["b64"]), b.get("target", "turni"))
             if path == "/api/extra":

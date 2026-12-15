@@ -371,6 +371,37 @@ class Service:
         return {"id": fid, **rep, "toHistory": n_hist, "toCurrent": n_cur}
 
     # ------------------------------------------------------------ griglia guardie
+    def import_grid(self, name, raw):
+        """Solo griglia guardie: legge dal foglio del reparto (colonne Punto 1 / Punto 3) le notti che toccano al reparto
+        (codice D o nome di un nostro medico) e i pomeriggi di Medicina A. Turni e assenze non vengono toccati."""
+        out, _abs, grid, _rullo, rep, _grids = excel_io.parse_history(name, raw, self.data)
+        months = sorted({iso[:7] for iso in out} | {iso[:7] for iso in grid})
+        if not months:
+            return {"months": [], "nights": 0}
+        res = []
+        with self.store.lock:
+            self.store.snapshot(f"Griglia guardie da {name}")
+            for ym in months:
+                n_days = sum(1 for iso in out if iso[:7] == ym)
+                days = {iso: sorted(set(sl)) for iso, sl in grid.items() if iso[:7] == ym}
+                mea = sorted(iso for iso, row in out.items() if iso[:7] == ym and
+                             any(str(row.get(x) or "").upper() in ("~MEA", "~MEDICINA A", core.MEA.upper()) for x in ("P", "PP")))
+                split = sorted(iso for iso, row in out.items() if iso[:7] == ym and row.get("FM"))
+                g = self.data["grid"].setdefault(ym, {"set": False, "days": {}, "split": []})
+                if n_days >= 25:                      # mese completo nel file: la griglia del file sostituisce quella vecchia
+                    g["days"], g["set"] = days, True
+                    if mea:
+                        g["mea"] = mea
+                    if split:
+                        g["split"] = split
+                else:                                 # solo qualche giorno: aggiungo
+                    for iso, sl in days.items():
+                        g["days"][iso] = sorted(set(g["days"].get(iso, []) + sl))
+                    g["mea"] = sorted(set(g.get("mea", [])) | set(mea))
+                res.append({"month": ym, "nights": sum(len(v) for v in days.values()), "full": n_days >= 25, "mea": len(mea)})
+            self.store.save()
+        return {"months": res, "nights": sum(r["nights"] for r in res)}
+
     def set_grid(self, month, days=None, split=None, mark_set=True, toggle=None, mea=None):
         """month 'AAAA-MM'; days {iso: [N1,N3,NS]}; toggle (iso, slot) aggiunge/toglie una notte o il festivo diviso ('SPLIT')."""
         with self.store.lock:
