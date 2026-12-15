@@ -886,7 +886,7 @@ async function renderGriglia(view) {
       h("div", { class: "row" },
         gridFile,
         h("button", { class: "btn", onclick: () => gridFile.querySelector("input").click() }, "📊 Carica il file Excel dei turni"),
-        h("button", { class: "btn", title: "Per una foto o un PDF della griglia", onclick: () => openChat(`Ecco la griglia guardie di ${MONTHS[m].toLowerCase()} ${y}: segna le notti di Medicina D. `) }, "📷 Foto o PDF: fallo leggere a Pylo"),
+        h("button", { class: "btn", title: "Per una foto o un PDF della griglia", onclick: () => openChat(`Ecco la griglia guardie di ${MONTHS[m].toLowerCase()} ${y}: segna le notti di Medicina D. Non generare i turni. `) }, "📷 Foto o PDF: fallo leggere a Pylo"),
         h("button", { class: "btn", onclick: copyPrev }, "⧉ Copia lo schema del mese prima"),
         !g.set ? h("button", { class: "btn", onclick: async () => { await api.post("/api/grid", { month: ym, days: g.days || {} }); await load(); route(); } }, "✔ Segna come inserita") : null,
         h("a", { class: "btn primary", href: "#/turni" }, "Vai ai turni →"))),

@@ -2,6 +2,7 @@
 import base64
 import datetime as dt
 import json
+import re
 import urllib.error
 import urllib.request
 
@@ -70,7 +71,8 @@ Come lavori:
 - Desiderata e assenze comunicati in chat vanno registrati con lo strumento giusto; se il periodo è già pianificato proponi la modifica dei turni.
 - Per le operazioni che cambiano molti turni (rigenerare un mese, svuotare un periodo) chiedi prima conferma in una riga, a meno che sia già stato chiesto esplicitamente.
 - Dopo ogni modifica di' cosa hai cambiato (data, turno, chi prima, chi dopo). Ricorda che c'è il pulsante "Annulla" nella pagina Turni.
-- Date come "lunedì 12 gennaio". Non dare consigli medici: sei un assistente per l'organizzazione dei turni."""
+- Date come "lunedì 12 gennaio". Non dare consigli medici: sei un assistente per l'organizzazione dei turni.
+Non generare mai i turni (genera_turni) se l'utente non lo chiede esplicitamente: dopo aver letto o salvato la griglia guardie fermati e aspetta il suo comando."""
 
 
 def _tools():
@@ -160,6 +162,21 @@ def _calls_in_text(text):
 
 def _fmt_day(d):
     return f"{core.WEEKDAYS[d.weekday()].lower()} {d.day} {core.MONTHS[d.month - 1].lower()} {d.year}"
+
+
+# la generazione dei turni parte solo se è l'utente a chiederla nel suo messaggio
+_ASK_GEN = re.compile(r"\b(ri)?genera(re|mi|li)?\b|\b(crea|creare|calcola|calcolare|fai|fare|prepara|preparare)\s+(i|tutti i)?\s*turni", re.I)
+_NO_GEN = re.compile(r"\b(non|senza|niente)\s+(\w+\s+){0,2}(ri)?genera|\b(non|senza)\s+(\w+\s+){0,2}(creare|calcolare|fare|preparare)\s+(i\s+)?turni", re.I)
+
+
+class _AskedToGenerate:
+    """La generazione parte solo se l'utente la chiede, e non se scrive «non generare»."""
+    @staticmethod
+    def search(text):
+        return bool(_ASK_GEN.search(text or "")) and not _NO_GEN.search(text or "")
+
+
+ASKED_TO_GENERATE = _AskedToGenerate()
 
 
 class Chat:
@@ -302,6 +319,10 @@ class Chat:
             self.changed = True
             return f"Griglia salvata: {sum(len(v) for v in days.values())} notti in {len(days)} giorni" + (f", {len(mea)} pomeriggi a Medicina A." if mea is not None else " (pomeriggi di Medicina A non cambiati).")
         if name == "genera_turni":
+            if not ASKED_TO_GENERATE.search(getattr(self, "user_text", "") or ""):
+                # l'utente ha chiesto altro (es. leggere la griglia): i turni si generano solo su suo comando
+                return ("NON generato: l'utente non ha chiesto di generare i turni. Non riprovare. Digli che è pronto e che, "
+                        "quando vuole, può premere «✨ Genera turni» nella pagina Turni oppure scriverti «genera i turni di <mese>».")
             iss = s.generate(a["dal"], a["al"], a.get("mantieni_bloccati", True))
             self.changed = True
             return f"Turni generati. Problemi rimasti: {len(iss)}" + ("\n" + "\n".join(f'{i["date"]} {i["msg"]}' for i in iss[:40]) if iss else "")
@@ -359,6 +380,7 @@ class Chat:
         return e
 
     def send(self, text, attachments):
+        self.user_text = text or ""             # serve a capire se la generazione l'ha chiesta davvero l'utente
         if self.engine() == "ollama":
             return self.send_ollama(text, attachments)
         import anthropic
@@ -488,6 +510,7 @@ Quale strumento usare:
 - dare un'attività (es. Consulenza, Ambulatorio) a un medico -> segna_attivita (MAI assegna_turno);
 - ferie o assenze -> aggiungi_assenza; preferenze -> aggiungi_desiderata; turni in altri ospedali -> aggiungi_extra.
 Rispondi sempre in italiano, in modo breve. Per agire chiama gli strumenti, non descrivere le chiamate a parole.
+Non generare mai i turni (genera_turni) se l'utente non lo chiede esplicitamente: dopo aver letto o salvato la griglia guardie fermati e aspetta il suo comando.
 Non dire di aver fatto una modifica se non hai chiamato lo strumento. Copia date e giorni della settimana dai risultati degli strumenti, non calcolarli."""
         actions, final = [], ""
         try:
