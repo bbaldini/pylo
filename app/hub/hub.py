@@ -39,6 +39,7 @@ L104_MAX = 3                            # giorni di permesso Legge 104 al mese
 MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"]
 KINDS = {"libero": "libero", "vorrei": "vorrei il turno", "non_vorrei": "non vorrei il turno"}
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+PW_ITER = 200_000
 
 
 def _now():
@@ -135,6 +136,7 @@ class Hub:
 
     def revoke(self, doc):
         with self.lock:
+            self.st.setdefault("pw", {}).pop(doc, None)          # scollegato: anche la password non vale più
             self.st["tokens"] = {k: v for k, v in self.st["tokens"].items() if v["doc"] != doc}
             self.st["cal"] = {k: v for k, v in self.st["cal"].items() if v != doc}
             self.st["invites"] = {k: v for k, v in self.st["invites"].items() if v["doc"] != doc}
@@ -160,6 +162,68 @@ class Hub:
                 self.st["cal"][secrets.token_urlsafe(18)] = inv["doc"]
             self.save()
             return tok
+
+    # ------------------------------------------------------------ password (per entrare da un computer o un iPad senza QR)
+    def _ip_check(self, ip):
+        n, t0 = self.fails.get(ip, (0, time.time()))
+        if time.time() - t0 > 600:
+            n, t0 = 0, time.time()
+        if n >= 20:
+            raise PermissionError("Troppi tentativi: riprova tra qualche minuto")
+        return n, t0
+
+    def set_password(self, doc, pw):
+        pw = pw or ""
+        if len(pw) < 8:
+            raise ValueError("La password deve avere almeno 8 caratteri")
+        if len(pw) > 200:
+            raise ValueError("Password troppo lunga")
+        salt = secrets.token_bytes(16)
+        h = hashlib.pbkdf2_hmac("sha256", pw.encode(), salt, PW_ITER).hex()
+        with self.lock:
+            self.st.setdefault("pw", {})[doc] = {"salt": salt.hex(), "hash": h, "iter": PW_ITER, "at": _now()}
+            self.save()
+
+    def remove_password(self, doc):
+        with self.lock:
+            self.st.setdefault("pw", {}).pop(doc, None)
+            self.save()
+
+    def login(self, surname, pw, ip):
+        n, t0 = self._ip_check(ip)
+        key = (surname or "").strip().upper()
+        doc = next((k for k, v in self.st["doctors"].items() if (v.get("surname") or "").upper() == key), None)
+        rec = self.st.get("pw", {}).get(doc) if doc else None
+        locks = self.st.setdefault("pwFails", {})
+        if doc and locks.get(doc, {}).get("until", 0) > time.time():
+            raise PermissionError("Troppi tentativi per questo utente: riprova tra un quarto d'ora")
+        ok = False
+        if rec:
+            h = hashlib.pbkdf2_hmac("sha256", (pw or "").encode(), bytes.fromhex(rec["salt"]), rec.get("iter", PW_ITER)).hex()
+            ok = hmac.compare_digest(h, rec["hash"])
+        else:
+            hashlib.pbkdf2_hmac("sha256", b"x", b"pylo-salt-finto", PW_ITER)   # stessa attesa: non si capisce chi ha la password
+        if not ok:
+            self.fails[ip] = (n + 1, t0)
+            if doc:
+                f = locks.setdefault(doc, {"n": 0, "until": 0})
+                f["n"] += 1
+                if f["n"] >= 10:
+                    f.update(n=0, until=time.time() + 900)
+            raise ValueError("Cognome o password non corretti")
+        with self.lock:
+            locks.pop(doc, None)
+            tok = secrets.token_urlsafe(32)
+            self.st["tokens"][_hash(tok)] = {"doc": doc, "at": _now(), "via": "password"}
+            if doc not in self.st["cal"].values():
+                self.st["cal"][secrets.token_urlsafe(18)] = doc
+            self.save()
+            return tok
+
+    def logout(self, tok):
+        with self.lock:
+            if self.st["tokens"].pop(_hash(tok or ""), None) is not None:
+                self.save()
 
     def auth(self, tok):
         if not tok:
@@ -188,7 +252,7 @@ class Hub:
                "shifts": st["shifts"].get(doc, []), "team": st["team"],
                "announcements": sorted(st["announcements"], key=lambda a: a["at"], reverse=True)[:30],
                "requests": sorted([r for r in st["requests"] if r["doc"] == doc], key=lambda r: r["created"], reverse=True),
-               "polls": polls, "syncedAt": st["syncedAt"], "caps": st.get("caps", []), "calToken": self.cal_token(doc),
+               "polls": polls, "syncedAt": st["syncedAt"], "caps": st.get("caps", []), "hasPassword": doc in st.get("pw", {}), "calToken": self.cal_token(doc),
                "doctors": {k: v["surname"] for k, v in st["doctors"].items()},
                "colors": {v["surname"]: v.get("color") for v in st["doctors"].values() if v.get("color")}}
         if d.get("responsabile"):
@@ -370,6 +434,17 @@ def make_handler(hub):
             k = self.headers.get("X-Pylo-Admin") or ""
             return bool(hub.admin_key) and hmac.compare_digest(k, hub.admin_key)
 
+        def _token(self):
+            a = self.headers.get("Authorization") or ""
+            return a[7:] if a.startswith("Bearer ") else ""
+
+        def _ip(self):
+            ip = self.client_address[0]
+            if TRUST_PROXY:
+                ip = (self.headers.get("CF-Connecting-IP") or (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+                      or self.headers.get("X-Real-IP") or ip)
+            return ip
+
         def _who(self, q=None):
             a = self.headers.get("Authorization") or ""
             tok = a[7:] if a.startswith("Bearer ") else (q or {}).get("t")
@@ -438,6 +513,8 @@ def make_handler(hub):
                     if u.path == "/hub/api/revoke":
                         hub.revoke(b["doc"]); return self._send(200, {"ok": True})
                     return self._send(404, {"error": "non trovato"})
+                if u.path == "/m/api/login":
+                    return self._send(200, {"token": hub.login(b.get("surname"), b.get("password"), self._ip())})
                 if u.path == "/m/api/join":
                     ip = self.client_address[0]
                     if TRUST_PROXY:                 # dietro un proxy/tunnel: l'IP vero del telefono
@@ -447,6 +524,14 @@ def make_handler(hub):
                 doc = self._who()
                 if not doc:
                     return self._send(401, {"error": "Collega di nuovo il telefono"})
+                if u.path == "/m/api/logout":
+                    hub.logout(self._token()); return self._send(200, {"ok": True})
+                if u.path == "/m/api/password":
+                    if b.get("remove"):
+                        hub.remove_password(doc)
+                    else:
+                        hub.set_password(doc, b.get("password"))
+                    return self._send(200, {"ok": True})
                 if u.path == "/m/api/request":
                     return self._send(200, hub.add_request(doc, b))
                 if u.path == "/m/api/request/cancel":

@@ -56,13 +56,16 @@ function toast(msg, err) {
 }
 
 // ------------------------------------------------------------------ dati
-let TOKEN = store.get("pylo.token", null);
+let TOKEN = store.get("pylo.token", null) || (() => { try { return sessionStorage.getItem("pylo.token"); } catch (e) { return null; } })();
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 // iPhone: l'app sulla schermata Home ha una memoria separata da Safari. La chiave arriva nell'indirizzo (?k=…):
 // la uso solo se questo telefono non ne ha già una (e non è una chiave già scollegata).
 const URL_K = new URLSearchParams(location.search).get("k");
 if (!TOKEN && URL_K && URL_K !== store.get("pylo.badk", null)) { TOKEN = URL_K; store.set("pylo.token", TOKEN); }
 function keyInUrl() {
-  // in Safari tengo la chiave nell'indirizzo: «Aggiungi alla schermata Home» crea un'icona già collegata
+  // solo su iPhone/iPad, in Safari: con la chiave nell'indirizzo «Aggiungi alla schermata Home» crea un'icona già collegata.
+  // Mai sui computer (la cronologia di un PC condiviso la conserverebbe) e mai per chi entra con la password.
+  if (!IOS || store.get("pylo.via", "") === "password" || !store.get("pylo.token", null)) return;
   if (TOKEN && URL_K !== TOKEN) location.replace("/?k=" + encodeURIComponent(TOKEN) + (location.hash.startsWith("#join=") ? "#home" : location.hash));
 }
 let ME = store.get("pylo.cache", null);
@@ -84,7 +87,7 @@ async function load(quiet) {
     ME = await api("/m/api/me");
     LAST_LOAD = Date.now();
     OFFLINE = false;
-    store.set("pylo.cache", ME);
+    if (store.get("pylo.token", null)) store.set("pylo.cache", ME);
   } catch (e) {
     if (!TOKEN) return;
     OFFLINE = true;
@@ -92,7 +95,18 @@ async function load(quiet) {
   }
   render();
 }
-function logout() { if (URL_K && URL_K === TOKEN) store.set("pylo.badk", URL_K); TOKEN = null; ME = null; store.del("pylo.token"); store.del("pylo.cache"); render(); }
+function logout() {
+  if (URL_K && URL_K === TOKEN) store.set("pylo.badk", URL_K);
+  TOKEN = null; ME = null; store.del("pylo.token"); store.del("pylo.cache"); store.del("pylo.via");
+  try { sessionStorage.removeItem("pylo.token"); } catch (e) { /* niente */ }
+  if (URL_K) history.replaceState(null, "", "/");
+  render();
+}
+async function signOut() {
+  if (!confirm("Uscire da Pylo su questo dispositivo? Per rientrare servirà la password o un nuovo codice.")) return;
+  try { await api("/m/api/logout", {}); } catch (e) { /* esco comunque */ }
+  logout();
+}
 
 // ------------------------------------------------------------------ navigazione
 function tabs() {
@@ -136,14 +150,41 @@ function renderJoin(v) {
       keyInUrl();
     } catch (e) { toast(e.message, true); }
   };
+  // accesso con cognome e password (computer dell'ospedale, iPad…): la password si imposta da un dispositivo già collegato
+  const sur = h("input", { class: "inp", autocomplete: "username", autocapitalize: "characters", placeholder: "Es. BALDINI", "aria-label": "Cognome" });
+  const pw = h("input", { class: "inp", type: "password", autocomplete: "current-password", "aria-label": "Password" });
+  const keep = h("input", { type: "checkbox" });
+  const goPw = async btn => {
+    btn.disabled = true;
+    try {
+      const r = await fetch("/m/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ surname: sur.value, password: pw.value }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error);
+      TOKEN = j.token;
+      if (keep.checked) { store.set("pylo.token", TOKEN); store.set("pylo.via", "password"); }
+      else { try { sessionStorage.setItem("pylo.token", TOKEN); } catch (e) { /* niente */ } }
+      UI.tab = "home";
+      await load();
+    } catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
+  };
+  pw.addEventListener("keydown", e => { if (e.key === "Enter") goPw(e.target); });
+  const withCode = !!location.hash.match(/join=/);
   v.replaceChildren(h("div", { class: "col join", style: "gap:16px" },
     h("img", { src: "/logo-ausl.svg", alt: "AUSL di Bologna", class: "ausl", style: "align-self:center;width:240px;max-width:80%;margin-bottom:12px" }),
     h("img", { src: "/icon-192.png", alt: "", class: "logo" }),
     h("h1", { style: "text-align:center" }, "Pylo"),
-    h("p", { class: "sub", style: "text-align:center;margin:0" }, "I turni della Medicina D sul tuo telefono"),
+    h("p", { class: "sub", style: "text-align:center;margin:0" }, "I turni della Medicina D"),
     h("label", { class: "f" }, "Codice che ti ha dato il responsabile", code),
-    h("button", { class: "btn primary block", onclick: go }, "Entra"),
-    h("p", { class: "tiny muted", style: "text-align:center" }, "Il codice si usa una volta sola: dopo, il telefono resta collegato.")));
+    h("button", { class: "btn primary block", onclick: go }, "Entra con il codice"),
+    h("p", { class: "tiny muted", style: "text-align:center" }, "Il codice si usa una volta sola: dopo, il dispositivo resta collegato."),
+    withCode ? null : h("details", { class: "card pad", open: !IOS },
+      h("summary", { style: "font-weight:700;cursor:pointer" }, "Oppure entra con cognome e password"),
+      h("div", { class: "col", style: "gap:10px;margin-top:10px" },
+        h("label", { class: "f" }, "Cognome", sur),
+        h("label", { class: "f" }, "Password", pw),
+        h("label", { class: "row small", style: "gap:8px" }, keep, "Ricordami su questo dispositivo (non spuntarlo sui computer condivisi)"),
+        h("button", { class: "btn block", onclick: e => goPw(e.currentTarget) }, "Entra"),
+        h("span", { class: "tiny muted" }, "La password si sceglie dal telefono già collegato: Home → Accesso da altri dispositivi.")))));
   code.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
   const m = location.hash.match(/join=([A-Za-z0-9]+)/);
   if (m) { code.value = m[1]; go(); }
@@ -238,7 +279,32 @@ function renderHome() {
     out.push(h("div", { class: "between" }, h("h2", {}, "Le tue richieste"), h("a", { href: "#richieste", class: "small", style: "font-weight:600;text-decoration:none" }, "Tutte")));
     out.push(h("div", { class: "card list" }, reqs.map(r => reqRow(r))));
   }
+  out.push(accessCard());
   return out;
+}
+function accessCard() {
+  const p1 = h("input", { class: "inp", type: "password", autocomplete: "new-password", placeholder: "Almeno 8 caratteri", "aria-label": "Nuova password" });
+  const p2 = h("input", { class: "inp", type: "password", autocomplete: "new-password", placeholder: "Ripeti", "aria-label": "Ripeti la password" });
+  const save = async btn => {
+    if (p1.value !== p2.value) return toast("Le due password non coincidono", true);
+    btn.disabled = true;
+    try { await api("/m/api/password", { password: p1.value }); toast("Password salvata: ora puoi entrare anche da un computer o un iPad"); load(true); }
+    catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
+  };
+  return h("details", { class: "card pad" },
+    h("summary", { style: "font-weight:700;cursor:pointer" }, "🔑 Accesso da altri dispositivi"),
+    h("div", { class: "col", style: "gap:10px;margin-top:10px" },
+      h("span", { class: "small" }, ME.hasPassword
+        ? `Hai una password: da qualsiasi computer o iPad apri ${location.host} ed entra con il cognome ${ME.doc.surname} e la password.`
+        : `Scegli una password per entrare da qualsiasi computer o iPad (anche quello dell'ospedale): apri ${location.host} ed entra con il cognome ${ME.doc.surname}.`),
+      h("label", { class: "f" }, ME.hasPassword ? "Nuova password" : "Password", p1), h("label", { class: "f" }, "Ripeti", p2),
+      h("div", { class: "btns" },
+        h("button", { class: "btn primary", onclick: e => save(e.currentTarget) }, ME.hasPassword ? "Cambia password" : "Salva password"),
+        ME.hasPassword ? h("button", { class: "btn", onclick: async () => {
+          if (!confirm("Togliere la password? Potrai entrare solo dai dispositivi già collegati.")) return;
+          try { await api("/m/api/password", { remove: true }); toast("Password tolta"); load(true); } catch (e) { toast(e.message, true); }
+        } }, "Togli password") : null),
+      h("button", { class: "btn", onclick: signOut }, "Esci da questo dispositivo")));
 }
 async function answer(p, a) {
   try { await api("/m/api/poll", { id: p.id, answer: a }); toast(a === "si" ? "Grazie! Il responsabile lo vede subito." : "Risposta inviata"); load(true); }
@@ -337,7 +403,31 @@ function renderTurni() {
 }
 
 // ------------------------------------------------------------------ TEAM
+const WIDE = () => matchMedia("(min-width: 900px)").matches;
+function teamModeBtns() {
+  const mode = UI.teamMode || (WIDE() ? "mese" : "giorno");
+  return h("div", { class: "seg", role: "group", "aria-label": "Vista" }, [["giorno", "Giorno"], ["mese", "Mese"]].map(([k, l]) =>
+    h("button", { class: k === mode ? "on" : "", "aria-pressed": k === mode ? "true" : "false", onclick: () => { UI.teamMode = k; render(); } }, l)));
+}
+function renderTeamMonth() {
+  const months = ME.months || [];
+  if (!months.length) return [h("div", { class: "between" }, h("h1", {}, "Team"), teamModeBtns()), h("div", { class: "card empty" }, "Il responsabile non ha ancora pubblicato i turni.")];
+  const cur = today().slice(0, 7);
+  if (!UI.teamMonth || !months.includes(UI.teamMonth)) UI.teamMonth = months.includes(cur) ? cur : months.find(m => m > cur) || months[months.length - 1];
+  const i = months.indexOf(UI.teamMonth);
+  const [y, m] = UI.teamMonth.split("-").map(Number);
+  const nav = (dir, dis) => h("button", { class: "icon-btn", "aria-label": dir < 0 ? "Mese precedente" : "Mese successivo", disabled: dis,
+    onclick: () => { UI.teamMonth = months[i + dir]; render(); } }, ico(dir < 0 ? "left" : "right", 18));
+  return [
+    h("div", { class: "between" }, h("h1", {}, "Team"), teamModeBtns()),
+    h("div", { class: "between" }, nav(-1, i <= 0), h("h2", { style: "margin:0" }, cap(MONTHS[m - 1]) + " " + y),
+      h("div", { class: "row" }, h("button", { class: "btn", style: "min-height:36px", onclick: () => openPdf(UI.teamMonth) }, ico("down", 16), "PDF"), nav(1, i >= months.length - 1))),
+    h("div", { class: "card", style: "overflow:auto" }, monthSheet(UI.teamMonth)),
+    h("span", { class: "tiny muted" }, "In evidenza i tuoi turni. Delle assenze dei colleghi vedi solo i giorni, non il motivo."),
+  ];
+}
 function renderTeam() {
+  if ((UI.teamMode || (WIDE() ? "mese" : "giorno")) === "mese") return renderTeamMonth();
   const sel = parseISO(UI.teamDate);
   const monday = addDays(sel, -((sel.getDay() + 6) % 7));
   const days = [...Array(7).keys()].map(k => addDays(monday, k));
@@ -345,7 +435,8 @@ function renderTeam() {
   const info = ME.team[UI.teamDate];
   const me = ME.doc.surname;
   return [
-    h("div", { class: "between" }, h("h1", {}, "Team"),
+    h("div", { class: "between" }, h("h1", {}, "Team"), teamModeBtns()),
+    h("div", { class: "between" }, h("span", {}),
       h("div", { class: "row" },
         h("button", { class: "icon-btn", "aria-label": "Settimana precedente", onclick: () => { UI.teamDate = iso(addDays(sel, -7)); render(); } }, ico("left", 18)),
         h("button", { class: "icon-btn", "aria-label": "Settimana successiva", onclick: () => { UI.teamDate = iso(addDays(sel, 7)); render(); } }, ico("right", 18)))),
