@@ -38,7 +38,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Dipendenze
-        run: python -m pip install openpyxl xlrd anthropic pypdf pyinstaller
+        run: python -m pip install openpyxl xlrd anthropic pypdf certifi pyinstaller
       - name: Compila Pylo (si apre nel browser)
         run: >
           pyinstaller --noconfirm --clean --onefile --name Pylo --exclude-module webview

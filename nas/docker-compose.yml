@@ -1,0 +1,16 @@
+# Pylo Hub sul NAS. Avvio:  PYLO_HUB_KEY=<chiave lunga> docker compose -f nas/docker-compose.yml up -d --build
+# La stessa chiave va scritta in Pylo desktop: Impostazioni → Pylo Mobile → Server per usarlo fuori casa.
+services:
+  pylo-hub:
+    build:
+      context: ..
+      dockerfile: nas/Dockerfile
+    container_name: pylo-hub
+    restart: unless-stopped
+    environment:
+      PYLO_HUB_KEY: ${PYLO_HUB_KEY:?serve PYLO_HUB_KEY}
+      PYLO_TRUST_PROXY: "1"          # il traffico arriva dal tunnel/proxy HTTPS, non direttamente dai telefoni
+    volumes:
+      - ./pylo-hub-dati:/data
+    ports:
+      - "127.0.0.1:8810:8810"       # solo per il tunnel/proxy sul NAS, non aperta sulla rete

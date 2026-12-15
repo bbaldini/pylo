@@ -96,8 +96,13 @@ def start(path):
     elif sys.platform == "darwin" and path.endswith(".app"):
         subprocess.Popen(["open", "-g", "-a", path])
     else:
-        log = open(os.path.join(tempfile.gettempdir(), "pylo-ollama.log"), "ab")
-        subprocess.Popen([path, "serve"], start_new_session=True, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+        _serve(path)
+
+
+def _serve(path):
+    """Avvia direttamente «ollama serve» (senza finestre né domande)."""
+    log = open(os.path.join(tempfile.gettempdir(), "pylo-ollama.log"), "ab")
+    subprocess.Popen([path, "serve"], start_new_session=True, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
 
 
 def _wait_up(base, seconds=60):
@@ -230,7 +235,15 @@ def ensure(settings, force=False):
                         path = install()
                     _set(phase="start", message="Avvio Ollama…", progress=None)
                     start(path)
-                    if not _wait_up(base, 90):
+                    up = _wait_up(base, 30)
+                    if not up and sys.platform == "darwin" and path.endswith(".app"):
+                        # L'app Ollama può fermarsi su una finestra di benvenuto o chiedere la password per il
+                        # terminale: avvio direttamente il server che sta dentro l'app.
+                        cli = os.path.join(path, "Contents", "Resources", "ollama")
+                        if os.path.exists(cli):
+                            _set(message="Avvio Ollama (seconda prova)…")
+                            _serve(cli)
+                    if not up and not _wait_up(base, 60):
                         raise RuntimeError("Ollama è installato ma non si avvia. Prova a riavviare il computer.")
                 if not has_model(base, model):
                     _set(phase="pull", message=f"Scarico il modello {model} (una volta sola, alcuni GB)…", progress=0)

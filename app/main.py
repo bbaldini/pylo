@@ -21,6 +21,15 @@ if sys.stdout is None or sys.stderr is None:   # app senza console: log su file
     os.makedirs(base, exist_ok=True)
     sys.stdout = sys.stderr = open(os.path.join(base, "turni.log"), "a", encoding="utf-8", buffering=1)
 
+if getattr(sys, "frozen", False) and sys.platform != "win32" and not os.environ.get("SSL_CERT_FILE"):
+    # App impacchettata su Mac/Linux: il Python incluso non trova i certificati del sistema e i download HTTPS
+    # (Ollama, Pylo Hub sul NAS) fallirebbero con CERTIFICATE_VERIFY_FAILED. Uso quelli di certifi, inclusi nell'app.
+    try:
+        import certifi
+        os.environ["SSL_CERT_FILE"] = certifi.where()
+    except Exception:  # noqa: BLE001
+        pass
+
 import server  # noqa: E402
 
 

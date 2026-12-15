@@ -96,8 +96,18 @@ Come funzionano le richieste:
 - In tutti i casi la griglia cambia solo dal pulsante arancione **👁 Prospetto suggerito** in *Turni*: Pylo propone i cambi con
   le regole di sempre (per la malattia solo tra chi ha detto sì); con *Applica alla griglia* diventano definitivi e arrivano ai telefoni.
 
-Per ora funziona solo con il computer acceso, Pylo aperto e i telefoni sulla stessa rete. Pylo Hub (`app/hub/hub.py`) può
-girare anche da solo su un server: `python -m hub.hub --port 8810 --admin-key CHIAVE` (dalla cartella `app`).
+Così (hub sul computer) funziona solo con il computer acceso, Pylo aperto e i telefoni sulla stessa rete.
+
+### Pylo Hub su un server (anche fuori casa, con la rete del telefono)
+
+Pylo Hub (`app/hub/hub.py`, solo libreria standard di Python, anche 3.8) può girare su un NAS o un server raggiungibile in HTTPS:
+`python3 -m hub.hub --host 127.0.0.1 --port 8810 --admin-key CHIAVE --trust-proxy` (dalla cartella `app`; i dati vanno in
+`PYLO_HUB_DATA`). Con Docker: `PYLO_HUB_KEY=CHIAVE docker compose -f nas/docker-compose.yml up -d --build`.
+Per renderlo raggiungibile senza aprire porte sul router: Tailscale Funnel (`tailscale funnel --bg 8810`) o Cloudflare Tunnel.
+
+In Pylo: *Impostazioni → Pylo Mobile → Server per usarlo fuori casa* → indirizzo (https://…) e la stessa chiave.
+I telefoni si sincronizzano con qualsiasi rete, anche a computer spento; le modifiche fatte in Pylo arrivano ai telefoni
+quando Pylo è aperto. Cambiando server, i telefoni vanno ricollegati con un nuovo codice.
 
 ## Regole
 

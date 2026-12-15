@@ -402,6 +402,9 @@ def make_handler(hub):
                     return self._send(404, {"error": "non trovato"})
                 if u.path == "/m/api/join":
                     ip = self.client_address[0]
+                    if TRUST_PROXY:                 # dietro un proxy/tunnel: l'IP vero del telefono
+                        ip = (self.headers.get("CF-Connecting-IP") or (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+                              or self.headers.get("X-Real-IP") or ip)
                     return self._send(200, {"token": hub.join(b.get("code"), ip)})
                 doc = self._who()
                 if not doc:
@@ -433,6 +436,9 @@ def make_handler(hub):
     return H
 
 
+TRUST_PROXY = os.environ.get("PYLO_TRUST_PROXY", "") not in ("", "0", "no")
+
+
 def serve(data_dir, admin_key, host="0.0.0.0", port=8810):
     mimetypes.add_type("application/javascript", ".js")
     mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -447,9 +453,12 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Pylo Hub")
     ap.add_argument("--port", type=int, default=8810)
     ap.add_argument("--host", default="0.0.0.0")
-    ap.add_argument("--data", default=os.path.join(os.getcwd(), "hub-dati"))
+    ap.add_argument("--data", default=os.environ.get("PYLO_HUB_DATA") or os.path.join(os.getcwd(), "hub-dati"))
     ap.add_argument("--admin-key", default=os.environ.get("PYLO_HUB_KEY", ""))
+    ap.add_argument("--trust-proxy", action="store_true", help="dietro un proxy o un tunnel: usa X-Forwarded-For per l'IP")
     a = ap.parse_args()
+    if a.trust_proxy:
+        TRUST_PROXY = True
     if not a.admin_key:
         sys.exit("Serve --admin-key (o la variabile PYLO_HUB_KEY): la stessa chiave va messa in Pylo desktop.")
     h = serve(a.data, a.admin_key, a.host, a.port)

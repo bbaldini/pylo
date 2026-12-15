@@ -472,10 +472,22 @@ class Mobile:
         with self.svc.store.lock:
             c = self.cfg
             was = c["enabled"]
-            moved = any(k in patch and patch[k] != c.get(k) for k in ("port", "hubUrl"))
-            for k in ("enabled", "responsabile", "port", "hubUrl"):
+            if "hubUrl" in patch:
+                u = (patch["hubUrl"] or "").strip().rstrip("/")
+                if u and not u.startswith(("http://", "https://")):
+                    u = "https://" + u
+                patch["hubUrl"] = u
+            if "adminKey" in patch:
+                patch["adminKey"] = (patch["adminKey"] or "").strip()
+                if not patch["adminKey"]:
+                    del patch["adminKey"]
+            moved = any(k in patch and patch[k] != c.get(k) for k in ("port", "hubUrl", "adminKey"))
+            for k in ("enabled", "responsabile", "port", "hubUrl", "adminKey"):
                 if k in patch:
                     c[k] = patch[k]
+            if moved:
+                self.linked = {}
+                self.error = None
             self.svc.store.save()
         if c["enabled"] and was and moved:                  # porta o indirizzo cambiati: riavvio l'hub
             self.stop()
@@ -492,4 +504,4 @@ class Mobile:
         open_n = len(self.open_requests())
         return {"enabled": c["enabled"], "url": self.public_url() if c["enabled"] else "", "error": self.error,
                 "lastSync": self.last_sync, "linked": self.linked, "months": c["months"], "responsabile": c.get("responsabile"),
-                "open": open_n, "port": c["port"], "local": not c["hubUrl"]}
+                "open": open_n, "port": c["port"], "local": not c["hubUrl"], "hubUrl": c["hubUrl"]}

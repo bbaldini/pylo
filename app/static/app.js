@@ -994,7 +994,7 @@ async function openProspetto() {
 function mobileCard() {
   const M = S.mobile || {};
   const set = async patch => { try { await busy("Un attimo…", () => api.post("/api/mobile/settings", patch)); } finally { refresh(); } };
-  const card = h("div", { class: "card" }, h("h2", {}, "📱 Pylo Mobile (prova in rete locale)"),
+  const card = h("div", { class: "card" }, h("h2", {}, M.enabled && !M.local ? "📱 Pylo Mobile" : "📱 Pylo Mobile (prova in rete locale)"),
     h("label", { class: "switch" }, h("input", { type: "checkbox", checked: !!M.enabled, onchange: e => set({ enabled: e.target.checked }) }),
       h("span", {}, "Attiva la web app per i telefoni dei medici", h("div", { class: "muted small" }, "Turni, calendario, PDF, annunci e richieste (ferie, malattia, desiderata, corsi) sul telefono di ognuno."))));
   if (!M.enabled) return card;
@@ -1005,7 +1005,7 @@ function mobileCard() {
     await modal(`Collega il telefono di ${d.name}`, h("div", { class: "row", style: { alignItems: "flex-start", gap: "24px", flexWrap: "wrap" } }, box,
       h("div", { style: { flex: "1 1 280px" } },
         h("ol", { style: { paddingLeft: "18px", margin: 0, lineHeight: 1.7 } },
-          h("li", {}, "Il telefono deve essere sulla stessa rete Wi-Fi di questo computer."),
+          M.local ? h("li", {}, "Il telefono deve essere sulla stessa rete Wi-Fi di questo computer.") : h("li", {}, "Va bene qualsiasi connessione: Wi-Fi o rete del telefono (4G/5G)."),
           h("li", {}, "Inquadra il QR con la fotocamera e apri il link, oppure apri ", h("b", {}, r.base), " e scrivi il codice:"),
           h("li", { style: { listStyle: "none", fontSize: "28px", fontWeight: 700, letterSpacing: ".2em", margin: "6px 0" } }, r.code),
           h("li", {}, "Su iPhone, in Safari: Condividi → «Aggiungi alla schermata Home»."),
@@ -1014,7 +1014,10 @@ function mobileCard() {
     refresh();
   };
   card.append(
-    h("p", {}, "I telefoni si collegano a ", h("b", {}, M.url), ". Per ora funziona solo con il telefono sulla stessa rete Wi-Fi di questo computer, e il computer acceso con Pylo aperto. La prima volta Windows può chiedere il permesso: rispondi «Consenti» per le reti private."),
+    M.local
+      ? h("p", {}, "I telefoni si collegano a ", h("b", {}, M.url), ". Così funziona solo con il telefono sulla stessa rete Wi-Fi di questo computer, e il computer acceso con Pylo aperto. La prima volta Windows può chiedere il permesso: rispondi «Consenti» per le reti private.")
+      : h("p", {}, "I telefoni si collegano a ", h("b", {}, M.url), " (Pylo Hub sul server): funziona anche fuori casa, con la rete del telefono, e anche a computer spento. Le modifiche fatte qui arrivano ai telefoni quando Pylo è aperto."),
+    hubBox(M, set),
     M.error ? h("p", {}, h("span", { class: "pill err" }, M.error)) : h("p", { class: "muted small" }, M.lastSync ? "Ultima sincronizzazione: " + M.lastSync.replace("T", " alle ") : "Sincronizzazione in corso…"),
     h("div", { class: "row" }, h("label", { class: "field" }, "Responsabile (approva le richieste e scrive gli annunci)", resp),
       h("button", { class: "btn", onclick: async () => { try { await busy("Sincronizzo…", () => api.post("/api/mobile/sync")); toast("Sincronizzato"); } finally { refresh(); } } }, "⟳ Sincronizza ora")),
@@ -1031,6 +1034,23 @@ function mobileCard() {
     })),
     h("p", { class: "muted small", style: { marginTop: "10px" } }, "Mesi sui telefoni: " + ((M.months || []).length ? M.months.map(x => MONTHS[+x.slice(5) - 1].toLowerCase() + " " + x.slice(0, 4)).join(", ") : "nessuno — pubblicali dalla pagina Turni con «📱 Pubblica sui telefoni».")));
   return card;
+}
+
+function hubBox(M, set) {
+  const url = h("input", { type: "text", placeholder: "https://pylo.esempio.it", value: M.hubUrl || "", style: { width: "100%" } });
+  const key = h("input", { type: "password", placeholder: M.local ? "chiave di Pylo Hub" : "lascia vuoto per non cambiarla", autocomplete: "off", style: { width: "100%" } });
+  const save = async () => {
+    const u = url.value.trim();
+    if (u && !M.hubUrl && !key.value.trim()) { toast("Scrivi anche la chiave di Pylo Hub"); return; }
+    if (M.hubUrl && u !== M.hubUrl && !(await confirmBox("Cambiare server?", "I telefoni già collegati andranno ricollegati con un nuovo codice.", "Cambia"))) return;
+    await set({ hubUrl: u, adminKey: key.value.trim() });
+  };
+  return h("details", { open: !M.local && !!M.error, style: { margin: "8px 0" } },
+    h("summary", {}, M.local ? "Server per usarlo fuori casa (NAS, server)…" : "Server: " + M.hubUrl),
+    h("p", { class: "muted small" }, "Con Pylo Hub su un server raggiungibile da Internet i telefoni si sincronizzano anche con la rete mobile. Lascia vuoto l'indirizzo per tornare alla rete di casa."),
+    h("div", { class: "row" }, h("label", { class: "field", style: { flex: "2 1 260px" } }, "Indirizzo di Pylo Hub", url),
+      h("label", { class: "field", style: { flex: "1 1 200px" } }, "Chiave", key),
+      h("button", { class: "btn", onclick: save }, "Salva")));
 }
 
 // ------------------------------------------------------------------ PYLO (chat)
