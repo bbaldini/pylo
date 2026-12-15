@@ -373,7 +373,7 @@ function renderTurni() {
   const [y, m] = UI.month.split("-").map(Number);
   const list = myShifts().filter(s => s.date.startsWith(UI.month));
   const tt = list.filter(s => s.kind === "turno");
-  const hours = tt.reduce((a, s) => a + (s.hours || 0), 0);
+  const hours = tt.reduce((a, s) => a + (s.alp ? 0 : s.hours || 0), 0);     // Similalp: fuori dall'orario di servizio
   const calUrl = `webcal://${location.host}/cal/${ME.calToken}.ics`;
   const t = today();
   const navBtn = (dir, dis) => h("button", { class: "icon-btn", "aria-label": dir < 0 ? "Mese precedente" : "Mese successivo", disabled: dis,

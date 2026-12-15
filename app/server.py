@@ -162,7 +162,7 @@ class App:
             if path == "/api/history/upload":
                 return s.import_history(b["name"], base64.b64decode(b["b64"]), b.get("target", "turni"))
             if path == "/api/extra":
-                return s.set_extra(b["doc"], b["date"], b.get("type", "N"), b.get("place", ""), b.get("remove", False))
+                return s.set_extra(b["doc"], b["date"], b.get("type", "N"), b.get("place", ""), b.get("remove", False), b.get("kind", "ist"))
             if path == "/api/activity-type":
                 return s.upsert_activity_type(b)
             if path == "/api/activity-type/delete":

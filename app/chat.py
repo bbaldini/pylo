@@ -53,7 +53,7 @@ Turni di un giorno (codici tra parentesi):
 - notti: solo quelle che il gruppo guardie assegna ogni mese al reparto (griglia guardie): Notte Punto 1 (N1), Notte Punto 3 (N3).
 Orari: mattina (RESPO, settori) 8-14 = 6 h; pomeriggio 14-20 = 6 h; notte 20-8 = 12 h; festivo giorno 8-20 = 12 h; Ansaloni nei festivi fa solo 8-14 (FM) o 14-20 (FP).
 Ogni medico deve fare in media almeno 38 ore a settimana: nei giorni in cui un medico è «in più» (non serve nei turni) gli si assegna un'attività della mattina (8-14, di solito 6 h: per esempio Altre attività, Ambulatorio, Day service, Consulenza; l'elenco completo è in elenco_attivita e si può ampliare con crea_attivita) con segna_attivita. Le assenze contano come ore riconosciute.
-Turni extra: Filippa Vitale (e in generale chiunque) può fare turni extra orario, notti o festivi, in altri ospedali (Vergato, Loiano, Porretta). Non sono turni del reparto e non contano nelle ore, ma quel giorno la persona non è disponibile e dopo una notte extra valgono i riposi delle notti. Si registrano con aggiungi_extra.
+Turni in altri ospedali: Filippa Vitale (e in generale chiunque) può fare turni, notti (20-8) o di giorno (8-20), in altri ospedali (Vergato, Loiano, Porretta, Budrio, Bentivoglio…), sempre di 12 ore. Sono di due tipi: «Esterna» istituzionale (orario di servizio: conta nelle ore e nella media) oppure «Similalp» (a gettone: fuori dall'orario di servizio, si tiene solo traccia). Se l'utente non dice il tipo, chiediglielo. In entrambi i casi quel giorno la persona non è disponibile e dopo una notte valgono i riposi delle notti. Si registrano con aggiungi_extra.
 Pomeriggi feriali e prefestivi: alcuni sono coperti da Medicina A (MeA) al posto del reparto. Prima di generare o modificare i pomeriggi di un mese controlla SEMPRE quali sono (leggi_griglia, campo "mea") e, se non risultano segnati, chiedilo all'utente o leggili dal file che ti manda; salvali con imposta_griglia (pomeriggi_mea).
 Al mattino è preferibile la continuità: la stessa persona sullo stesso settore per circa 3 mattine di fila.
 I turni fino a dicembre 2026 vengono dal foglio del reparto; la generazione automatica parte da gennaio 2027.
@@ -112,9 +112,11 @@ def _tools():
              "medico": DOC, "regole": {"type": "object"},
              "nuova_esenzione": {"type": "object", "properties": {"label": {"type": "string"}, "detail": {"type": "string"}}},
              "nota": {"type": "string", "description": "Nota libera sul profilo (sostituisce quella esistente)"}}, "required": ["medico"]}},
-        {"name": "aggiungi_extra", "description": "Registra (o toglie) un turno extra orario in un altro ospedale (es. Vitale notte a Vergato).",
-         "input_schema": {"type": "object", "properties": {"medico": DOC, "data": D, "tipo": {"type": "string", "enum": ["N", "G"], "description": "N notte, G festivo di giorno"},
-                          "luogo": {"type": "string"}, "togli": {"type": "boolean"}}, "required": ["medico", "data"]}},
+        {"name": "aggiungi_extra", "description": "Registra (o toglie) un turno in un altro ospedale (es. Vitale notte a Loiano), esterno istituzionale o Similalp.",
+         "input_schema": {"type": "object", "properties": {"medico": DOC, "data": D, "tipo": {"type": "string", "enum": ["N", "G"], "description": "N notte 20-8, G giorno 8-20"},
+                          "luogo": {"type": "string", "description": "Ospedale, es. Loiano, Vergato, Porretta, Budrio, Bentivoglio"},
+                          "prestazione": {"type": "string", "enum": ["istituzionale", "similalp"], "description": "istituzionale = orario di servizio; similalp = a gettone"},
+                          "togli": {"type": "boolean"}}, "required": ["medico", "data"]}},
         {"name": "segna_attivita", "description": "Assegna (o toglie, con attivita vuota) un'attività di 6 ore a un medico che quel giorno è «in più».",
          "input_schema": {"type": "object", "properties": {"medico": DOC, "data": D, "attivita": {"type": "string", "description": "Altre attività, Ambulatorio, Day service… vuoto per togliere"}}, "required": ["medico", "data", "attivita"]}},
         {"name": "elenco_attivita", "description": "Elenco delle attività della mattina (8-14) che si possono assegnare, con le ore.",
@@ -277,7 +279,8 @@ class Chat:
             self.changed = True
             return "Profilo aggiornato: " + json.dumps(next(d for d in data["doctors"] if d["id"] == did), ensure_ascii=False)
         if name == "aggiungi_extra":
-            iss = s.set_extra(a["medico"], a["data"], a.get("tipo", "N"), a.get("luogo", ""), a.get("togli", False))
+            iss = s.set_extra(a["medico"], a["data"], a.get("tipo", "N"), a.get("luogo", ""), a.get("togli", False),
+                              "alp" if str(a.get("prestazione", "")).lower().startswith("simil") else "ist")
             self.changed = True
             return "Fatto." + (" Conflitti: " + "; ".join(f'{i["date"]} {i["msg"]}' for i in iss if i.get("slot") != "ORE") if any(i.get("slot") != "ORE" for i in iss) else "")
         if name == "segna_attivita":

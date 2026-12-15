@@ -122,7 +122,8 @@ def export_year(data, year, path):
             ward_codes = row.get("_ward") or {}
             for col, sl in ((9, "N1"), (10, "N3")):
                 line[col] = S(row.get(sl)) if row.get(sl) else ward_codes.get(sl, "")
-            line[11] = ", ".join(f"{S(k)} {'n' if e.get('type') == 'N' else 'g'} {e.get('place') or ''}".strip() for k, e in (row.get("_extra") or {}).items())
+            line[11] = ", ".join(f"{S(k)} {'n' if e.get('type') == 'N' else 'g'} {e.get('place') or ''}".strip()
+                                 + (" (simil ALP)" if core.extra_kind(e) == "alp" else "") for k, e in (row.get("_extra") or {}).items())
             # guardie: chi fa la notte quel giorno e chi è a casa per la guardia
             guard = [x for s, x in core._row_busy(row) if s in core.NIGHTS or s == "XN"]
             for doc in R.doctors:
@@ -474,16 +475,15 @@ def _parse_ward_sheet(title, rows, data, year, aliases, report):
             if k == "NS":                                             # turni extra orario negli ospedali spoke
                 if kind == "doc":
                     txt = _norm(str(v))
-                    place = next((p.capitalize() for p in ("VERGATO", "LOIANO", "PORRETTA") if p in txt), "Spoke")
+                    place = next((p.capitalize() for p in ("VERGATO", "LOIANO", "PORRETTA", "BUDRIO", "BENTIVOGLIO", "BAZZANO", "SAN GIOVANNI") if p in txt), "Spoke")
                     if re.search(r"\bN\b|NOTT", txt):
                         typ = "N"
                     elif re.search(r"\bG\b|GIORN", txt) or festivo:
                         typ = "G"
                     else:
                         typ = "N"
-                    if "ALP" in txt.replace(" ", ""):
-                        place += " (simil ALP)"
-                    row.setdefault("_extra", {})[val] = {"type": typ, "place": place}
+                    row.setdefault("_extra", {})[val] = {"type": typ, "place": place,
+                                                         "kind": "alp" if "ALP" in txt.replace(" ", "") else "ist"}
                 continue
             if k in core.NIGHTS:
                 if kind == "doc":

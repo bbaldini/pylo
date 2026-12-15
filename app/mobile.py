@@ -189,9 +189,10 @@ class Mobile:
                 for doc, e in (row.get("_extra") or {}).items():
                     if doc in shifts:
                         n = (e.get("type") or "N") == "N"
-                        shifts[doc].append({"date": iso, "slot": "X" + ("N" if n else "G"), "kind": "turno", "hours": 12,
-                                            "label": f"{core.EXTRA_LABEL['N' if n else 'G'].capitalize()} a {e.get('place') or 'altro ospedale'}",
-                                            "time": "20-8" if n else "8-20"})
+                        alp = core.extra_kind(e) == "alp"
+                        shifts[doc].append({"date": iso, "slot": "X" + ("N" if n else "G"), "kind": "turno", "hours": core.EXTRA_HOURS,
+                                            "label": f"{'Notte' if n else 'Giorno'} a {e.get('place') or 'altro ospedale'} · {'Similalp' if alp else 'Esterna'}",
+                                            "time": "20-8" if n else "8-20", "alp": alp})
                 busy = {x for _, x in core._row_busy(row)}
                 absent, rest = [], []
                 for doc in sorted(docs):

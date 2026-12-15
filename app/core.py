@@ -10,6 +10,7 @@ dopo (domenica e lunedì); notte festiva (domenica/festivi) -> a casa il giorno 
 Valori che iniziano con "~" sono collaboratori esterni o altri reparti (es. "~DE TOMA", "~MeA").
 """
 import copy
+import re
 import datetime as dt
 import itertools
 import json
@@ -55,7 +56,24 @@ MONTHS = ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno", "Luglio"
 # gruppi usati nella tabella "turni esclusi per giorno della settimana"
 SLOT_GROUPS = {"settori": ["R1", "R2", "RESPO"], "pomeriggio": ["P", "PP"], "notte": list(NIGHTS), "festivo": list(DAY_FEST)}
 # turni extra orario in altri ospedali (es. Vergato, Loiano, Porretta): {"FV": {"type": "N"|"G", "place": "Vergato"}} in row["_extra"]
-EXTRA_LABEL = {"N": "notte extra", "G": "festivo extra"}
+EXTRA_LABEL = {"N": "notte extra", "G": "giorno extra"}
+# prestazione esterna: "ist" = esterna istituzionale (orario di servizio, conta nelle ore) | "alp" = Similalp (a gettone,
+# fuori dall'orario di servizio: si tiene solo traccia). Ogni turno esterno dura 12 ore (notte 20-8 o giorno 8-20).
+EXTRA_HOURS = 12
+EXTRA_KIND_LABEL = {"ist": "Esterna", "alp": "Similalp"}
+
+
+def extra_kind(e):
+    k = (e or {}).get("kind")
+    if k in ("ist", "alp"):
+        return k
+    return "alp" if "ALP" in str((e or {}).get("place") or "").upper().replace(" ", "") else "ist"
+
+
+def extra_service_hours(row, doc):
+    """Ore di servizio di un turno esterno istituzionale di quel giorno (0 se non c'è o se è Similalp)."""
+    e = (row.get("_extra") or {}).get(doc)
+    return EXTRA_HOURS if e and extra_kind(e) == "ist" else 0
 
 DEFAULT_RULES = {
     "noNotti": False, "noFestivi": False, "no12h": False, "noPomeriggi": False, "noReparto1": False, "noReparto2": False,
@@ -94,7 +112,7 @@ MCA_EX = [{"id": "over60", "label": "Esenzione over 60", "detail": "Niente notti
 
 def default_data():
     return {
-        "version": 4,
+        "version": 5,
         "doctors": [
             _doc("LB", "Lorenzo Baldini", DOC_COLORS["BALDINI"], {"faRespo": True}, note="Responsabile: fa il RESPO le mattine feriali in cui non serve altrove."),
             _doc("FV", "Filippa Vitale", DOC_COLORS["VITALE"], note="Può fare turni extra orario (notti e festivi) negli ospedali spoke: Vergato, Loiano, Porretta."),
@@ -191,6 +209,14 @@ def migrate(d):
             if (doc.get("color") or "").lower() in OLD_PALETTE + [""]:
                 doc["color"] = DOC_COLORS.get(sur) or PALETTE[d["doctors"].index(doc) % len(PALETTE)]
         d["version"] = 4
+    if d.get("version", 1) < 5:
+        # turni esterni: tipo di prestazione esplicito (istituzionale o Similalp), luogo senza «(simil ALP)»
+        for store in ("assignments", "history"):
+            for row in d.get(store, {}).values():
+                for e in (row.get("_extra") or {}).values():
+                    e["kind"] = extra_kind(e)
+                    e["place"] = re.sub(r"\s*\(?\s*simil\s*-?\s*alp\s*\)?", "", str(e.get("place") or ""), flags=re.I).strip() or "altro ospedale"
+        d["version"] = 5
     return d
 
 
@@ -927,6 +953,7 @@ def hours_of(data, doc, start, end, R=None, amap=None):
     for d in daterange(start, end):
         row = amap.get(d.isoformat()) or {}
         worked += sum(HOURS.get(s, 6) for s, x in _row_slots(row) if x == doc)
+        worked += extra_service_hours(row, doc)            # esterna istituzionale: orario di servizio
         act = (row.get("_att") or {}).get(doc) or (fixed_activity(R, doc, d, row) if _row_slots(row) else None)
         if act:
             worked += activity_hours(st, act)
@@ -994,12 +1021,12 @@ def free_doctors(data, d, amap=None, R=None):
 
 # ---------------------------------------------------------------- statistiche
 
-STAT_KEYS = ["ORE", "MEDIA", "NFER", "NPF", "FEST", "SG", "PP", "P", "R1", "R2", "RESPO", "ATT", "INPIU", "EXTRA", "SAB", "RIP", "ASS", "TOT"]
+STAT_KEYS = ["ORE", "MEDIA", "NFER", "NPF", "FEST", "SG", "PP", "P", "R1", "R2", "RESPO", "ATT", "INPIU", "EXTRA", "EST", "ALP", "SAB", "RIP", "ASS", "TOT"]
 STAT_LABEL = {"NFER": "Notti feriali", "NPF": "Notti festive e prefestive", "FEST": "Festivi giorno", "SG": "Super festivi",
               "PP": "Pomeriggi prefestivi", "P": "Pomeriggi feriali", "R1": "Settore 1", "R2": "Settore 2", "RESPO": "RESPO",
               "SAB": "Sabati lavorati", "RIP": "Giorni a casa per riposo", "ASS": "Giorni di assenza", "TOT": "Turni totali",
               "ORE": "Ore lavorate", "MEDIA": "Media ore/settimana", "ATT": "Attività (ambulatorio, altro)", "INPIU": "Giorni «in più»",
-              "EXTRA": "Turni extra altri ospedali"}
+              "EXTRA": "Turni in altri ospedali", "EST": "Ore esterne istituzionali", "ALP": "Turni Similalp"}
 
 
 def merged_map(data):
@@ -1014,6 +1041,7 @@ def stats(data, year):
     st = data["settings"]
     docs = [d["id"] for d in data["doctors"]]
     res = {doc: [{k: 0 for k in STAT_KEYS} for _ in range(12)] for doc in docs}
+    ext_places = {}                                          # medico -> {"Esterna Loiano": {turni, ore}, "Similalp Vergato": …}
     for d in daterange(dt.date(year, 1, 1), dt.date(year, 12, 31)):
         iso = d.isoformat()
         row = amap.get(iso) or {}
@@ -1043,8 +1071,20 @@ def stats(data, year):
             if act:
                 cell["ATT"] += 1
                 cell["ORE"] += activity_hours(st, act)
-            if doc in (row.get("_extra") or {}):
+            e = (row.get("_extra") or {}).get(doc)
+            if e:
                 cell["EXTRA"] += 1
+                place = (e.get("place") or "altro ospedale").strip()
+                if extra_kind(e) == "ist":                    # orario di servizio: entra nelle ore e nella media
+                    cell["EST"] += EXTRA_HOURS
+                    cell["ORE"] += EXTRA_HOURS
+                    key = "Esterna " + place
+                else:                                          # Similalp: solo traccia, fuori dall'orario di servizio
+                    cell["ALP"] += 1
+                    key = "Similalp " + place
+                byplace = ext_places.setdefault(doc, {}).setdefault(key, {"turni": 0, "ore": 0})
+                byplace["turni"] += 1
+                byplace["ore"] += EXTRA_HOURS
             if planned and not mine and d.weekday() < 6 and doc in free_doctors(data, d, amap, R):
                 cell["INPIU"] += 1
     seen = first_seen(data)
@@ -1078,4 +1118,5 @@ def stats(data, year):
             past = [x for x in ds if x <= today]
             rotation.setdefault(cat, {})[doc] = {"last": past[-1] if past else None, "next": next((x for x in ds if x > today), None),
                                                  "total": len(ds), "year": sum(1 for x in ds if x[:4] == str(year))}
-    return {"year": year, "months": res, "totals": totals, "years": years, "keys": STAT_KEYS, "labels": STAT_LABEL, "rotation": rotation}
+    return {"year": year, "months": res, "totals": totals, "years": years, "keys": STAT_KEYS, "labels": STAT_LABEL, "rotation": rotation,
+            "external": ext_places}

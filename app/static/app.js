@@ -69,7 +69,11 @@ const NIGHTS = ["N1", "N3"];
 const DAY_FEST = ["FG", "FM", "FP"];
 const POST = { N1: "P1", N3: "P3" };
 const TIME = () => S.slotTime || {};
-const XLABEL = { N: "notte", G: "festivo" };
+const XLABEL = { N: "notte", G: "giorno" };
+const XKIND = e => (e.kind === "alp" || (!e.kind && /alp/i.test((e.place || "").replace(/\s/g, "")))) ? "alp" : "ist";
+const XTAG = e => XKIND(e) === "alp" ? h("span", { class: "xtag alp", title: "Similalp (a gettone): fuori dall'orario di servizio" }, "Similalp")
+  : h("span", { class: "xtag ist", title: "Esterna istituzionale: orario di servizio, conta nelle ore" }, "Esterna");
+const HOSPITALS = ["Loiano", "Vergato", "Porretta", "Budrio", "Bentivoglio", "Bazzano", "San Giovanni in Persiceto"];
 const isExt = v => typeof v === "string" && v.startsWith("~");
 const fmtDate = s => { const d = parseISO(s); return `${WD[d.getDay()].toLowerCase()} ${d.getDate()} ${MONTHS[d.getMonth()].toLowerCase()}`; };
 const fmtShort = s => { const d = parseISO(s); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
@@ -282,7 +286,7 @@ async function sheetByDay(from, to, H, issueMap, yearView, rest) {
       nights.length ? nights.map(s => h("span", { class: "night-item slot" + (issueMap[ds + "|" + s] ? (issueMap[ds + "|" + s].level === "error" ? " bad" : " warn") : ""),
         title: issueMap[ds + "|" + s]?.msg || SL[s], onclick: e => { e.stopPropagation(); pickForSlot(e.currentTarget, ds, s); } },
         h("span", { class: "mini-label" }, POST[s]), chip(row[s]))) : h("span", { class: "muted tiny" }, "guardie"),
-      extras.map(([k, e]) => h("span", { class: "extra-item", title: `Turno extra in altro ospedale: ${docById(k)?.name || k}, ${XLABEL[e.type] || ""} a ${e.place}` }, "⊕ ", nm(k), " ", h("small", {}, (e.type === "G" ? "g " : "n ") + (e.place || "")))));
+      extras.map(([k, e]) => h("span", { class: "extra-item", title: `${XKIND(e) === "alp" ? "Similalp" : "Esterna istituzionale"}: ${docById(k)?.name || k}, ${XLABEL[e.type] || ""} a ${e.place}` }, "⊕ ", nm(k), " ", h("small", {}, (e.type === "G" ? "g " : "n ") + (e.place || "")), " ", XTAG(e))));
     const att = Object.entries(row._att || {}).map(([k, v]) => `${nm(k)} ${v}`);
     rows.push(h("tr", { class: (t === "festivo" ? "fest " : t === "prefestivo" ? "pref " : "") + (ds === today ? "today" : ""), "data-date": ds },
       h("td", { class: "date" }, `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`),
@@ -312,19 +316,27 @@ async function nightMenu(anchor, ds, H) {
   const extra = isFest(ds, H) ? [h("hr"), h("button", { class: "opt", onclick: () => tog("SPLIT") }, ((g.split || []).includes(ds) ? "✅" : "⬜") + " Festivo diviso in mattina 8-14 + pomeriggio 14-20 (per chi non fa 12 h)")] : [];
   const row = S.assignments[ds] || {};
   const ex = Object.entries(row._extra || {}).map(([k, e]) => h("button", { class: "opt", onclick: async () => { await api.post("/api/extra", { doc: k, date: ds, remove: true }); closePop(); refresh(); } },
-    "⊕", h("span", {}, `${docById(k)?.name || k}: ${XLABEL[e.type]} a ${e.place}`), h("span", { class: "why" }, "togli")));
+    "⊕", h("span", {}, `${docById(k)?.name || k}: ${XLABEL[e.type]} a ${e.place} · ${XKIND(e) === "alp" ? "Similalp" : "Esterna istituzionale"}`), h("span", { class: "why" }, "togli")));
   openPop(anchor, [h("h4", {}, `Notti · ${fmtDate(ds)}`), opts, extra, h("hr"), ex,
-    h("button", { class: "opt", onclick: () => { closePop(); askExtra(ds, H); } }, "⊕ Aggiungi un turno extra in altro ospedale (Vergato, Loiano, Porretta)…")]);
+    h("button", { class: "opt", onclick: () => { closePop(); askExtra(ds, H); } }, "⊕ Aggiungi un turno in altro ospedale (esterna istituzionale o Similalp)…")]);
 }
 async function askExtra(ds, H) {
   const who = docSelect(S.doctors.find(d => d.id === "FV") ? "FV" : UI.doc);
-  const typ = h("select", {}, h("option", { value: "N", selected: !isFest(ds, H) }, "Notte (20-8)"), h("option", { value: "G", selected: isFest(ds, H) }, "Festivo di giorno (8-20)"));
-  const place = h("select", {}, ["Vergato", "Loiano", "Porretta", "altro ospedale"].map(p => h("option", { value: p }, p)));
-  const v = await modal(`Turno extra · ${fmtDate(ds)}`, h("div", {}, h("div", { class: "row" }, h("label", { class: "field" }, "Medico", who), h("label", { class: "field" }, "Turno", typ), h("label", { class: "field" }, "Dove", place)),
-    h("p", { class: "muted small" }, "È un turno aggiuntivo extra orario: non conta nelle ore del reparto, ma quel giorno la persona non è disponibile e dopo una notte fa il riposo.")),
+  const typ = h("select", {}, h("option", { value: "N", selected: !isFest(ds, H) }, "Notte (20-8, 12 h)"), h("option", { value: "G", selected: isFest(ds, H) }, "Giorno (8-20, 12 h)"));
+  const list = h("datalist", { id: "hospitals" }, HOSPITALS.map(p => h("option", { value: p })));
+  const place = h("input", { type: "text", list: "hospitals", placeholder: "es. Loiano", value: "Loiano" });
+  const kind = h("select", {}, h("option", { value: "ist" }, "Esterna istituzionale (orario di servizio)"), h("option", { value: "alp" }, "Similalp (a gettone)"));
+  const hint = h("p", { class: "muted small" });
+  const upd = () => hint.textContent = kind.value === "ist"
+    ? "Orario di servizio: le 12 ore contano nelle ore lavorate e nella media settimanale, e nelle statistiche compare come «Esterna " + (place.value || "…") + "»."
+    : "Similalp: resta registrata con il suo tag, ma NON entra nell'orario di servizio. Quel giorno la persona non è disponibile e dopo una notte fa il riposo.";
+  kind.onchange = upd; place.oninput = upd; upd();
+  const v = await modal(`Turno in altro ospedale · ${fmtDate(ds)}`, h("div", {}, list, h("div", { class: "row" }, h("label", { class: "field" }, "Medico", who), h("label", { class: "field" }, "Turno", typ), h("label", { class: "field" }, "Ospedale", place)),
+    h("div", { class: "row", style: { marginTop: "8px" } }, h("label", { class: "field" }, "Prestazione", kind)), hint),
     [{ label: "Annulla", value: null }, { label: "Aggiungi", value: "ok", cls: "primary" }]);
   if (v !== "ok") return;
-  const iss = await api.post("/api/extra", { doc: who.value, date: ds, type: typ.value, place: place.value });
+  if (!place.value.trim()) return toast("Scrivi l'ospedale", true);
+  const iss = await api.post("/api/extra", { doc: who.value, date: ds, type: typ.value, place: place.value.trim(), kind: kind.value });
   const bad = iss.filter(i => i.level === "error");
   toast(bad.length ? "Turno extra aggiunto: attenzione, " + bad[0].msg : "Turno extra aggiunto", !!bad.length); refresh();
 }
@@ -452,13 +464,31 @@ async function pickForDoctor(anchor, ds, docId) {
 }
 
 // ------------------------------------------------------------------ MEDICI
-const STAT_SHOW = ["MEDIA", "ORE", "NFER", "NPF", "FEST", "SG", "PP", "P", "R1", "R2", "RESPO", "ATT", "INPIU", "EXTRA", "SAB", "RIP", "ASS", "TOT"];
+const STAT_SHOW = ["MEDIA", "ORE", "NFER", "NPF", "FEST", "SG", "PP", "P", "R1", "R2", "RESPO", "ATT", "INPIU", "EST", "ALP", "SAB", "RIP", "ASS", "TOT"];
 const STAT_COLOR = { NFER: "#3d7cc9", NPF: "#1d4f8c", FEST: "#d4a72c", PP: "#c0672a", P: "#e08a3c", R1: "#00a363", R2: "#7fcfa6", RESPO: "#8aa0c8" };
 const S_LABEL = k => ({ NFER: "Notti feriali", NPF: "Notti festive e prefestive", FEST: "Festivi giorno", SG: "Super festivi", PP: "Pomeriggi prefestivi", P: "Pomeriggi feriali",
   R1: "Settore 1", R2: "Settore 2", RESPO: "RESPO", SAB: "Sabati lavorati", RIP: "Giorni a casa per riposo", ASS: "Giorni di assenza", TOT: "Turni totali",
-  ORE: "Ore lavorate", MEDIA: "Media ore/settimana", ATT: "Attività (6 h)", INPIU: "Giorni «in più»", EXTRA: "Turni extra altri ospedali" }[k] || k);
+  ORE: "Ore lavorate", MEDIA: "Media ore/settimana", ATT: "Attività (6 h)", INPIU: "Giorni «in più»", EXTRA: "Turni in altri ospedali",
+  EST: "Ore esterne istituzionali", ALP: "Turni Similalp" }[k] || k);
 const lowH = (k, v) => k === "MEDIA" && v && v < (S.settings.minWeeklyHours || 38);
 const ROT_CATS = [["FEST", "Festivi giorno"], ["NPF", "Notti festive e prefestive"], ["NFER", "Notti feriali"], ["PP", "Pomeriggi prefestivi"], ["SG", "Super festivi (Natale, Capodanno, Pasqua)"]];
+
+// turni in altri ospedali dell'anno: «Esterna <ospedale>» (orario di servizio) e «Similalp <ospedale>» (solo traccia)
+function externalCard(st, doc) {
+  const ext = st.external || {};
+  const ids = S.doctors.map(d => d.id).filter(id => Object.keys(ext[id] || {}).length);
+  if (!ids.length) return h("div", { class: "card" }, h("h2", {}, `Turni in altri ospedali — ${UI.statsYear}`),
+    h("p", { class: "muted small" }, "Nessuno quest'anno. Si aggiungono dalla colonna Notte della pagina Turni (⊕), scegliendo «Esterna istituzionale» o «Similalp»."));
+  return h("div", { class: "card" }, h("h2", {}, `Turni in altri ospedali — ${UI.statsYear}`),
+    h("p", { class: "muted small" }, "«Esterna» = orario di servizio: le ore sono già comprese in «Ore lavorate» e nella media. «Similalp» = a gettone: solo registrata, fuori dall'orario di servizio."),
+    h("table", { class: "plain" }, h("thead", {}, h("tr", {}, ["Medico", "Prestazione", "Turni", "Ore"].map(x => h("th", {}, x)))),
+      h("tbody", {}, ids.flatMap(id => Object.entries(ext[id]).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => {
+        const alp = k.startsWith("Similalp");
+        return h("tr", { class: id === doc.id ? "hl" : "" }, h("td", {}, chip(id)),
+          h("td", {}, h("span", { class: "xtag " + (alp ? "alp" : "ist") }, alp ? "Similalp" : "Esterna"), " ", k.replace(/^(Esterna|Similalp) /, "")),
+          h("td", {}, v.turni), h("td", {}, alp ? h("span", { class: "muted" }, `${v.ore} (fuori servizio)`) : v.ore));
+      })))));
+}
 
 async function renderMedici(view) {
   if (!UI.doc || !docById(UI.doc)) UI.doc = S.doctors[0] && S.doctors[0].id;
@@ -512,6 +542,7 @@ async function renderMedici(view) {
     h("div", { class: "card" }, h("h2", {}, "Rotazione — ultima volta per categoria (come il RULLO)"),
       h("p", { class: "muted small" }, "Data dell'ultimo turno fatto (▶ = prossimo già pianificato). «Tocca a» = chi lo ha fatto meno di recente. La generazione automatica segue questa rotazione."), rotTable),
     h("div", { class: "card" }, h("h2", {}, `Confronto con i colleghi — ${UI.statsYear}`), compare),
+    externalCard(st, doc),
     profileEditor(doc));
 }
 
@@ -881,7 +912,7 @@ async function renderGriglia(view) {
     h("div", { class: "toolbar" }, monthNav(() => route()), h("span", { class: "pill" + (g.set ? "" : " warn") }, g.set ? `Inserita · ${nNights} notti al reparto` : "Non ancora inserita")),
     h("div", { class: "card" },
       h("p", { style: { marginTop: 0 } }, "Ogni mese il gruppo guardie manda la griglia delle notti. Clicca sulle notti che toccano a ", h("b", {}, S.settings.wardName || "il reparto"),
-        " (quelle con il codice D, o con il nome di un vostro medico): ", h("b", {}, "P1"), " = Punto 1, ", h("b", {}, "P3"), " = Punto 3. ", h("b", {}, "MeA"), " = il pomeriggio di quel giorno lo copre Medicina A: controllalo sempre prima di generare. I turni extra negli ospedali spoke (Vergato, Loiano, Porretta) si aggiungono dalla colonna Notte della pagina Turni. Nei festivi, ",
+        " (quelle con il codice D, o con il nome di un vostro medico): ", h("b", {}, "P1"), " = Punto 1, ", h("b", {}, "P3"), " = Punto 3. ", h("b", {}, "MeA"), " = il pomeriggio di quel giorno lo copre Medicina A: controllalo sempre prima di generare. I turni in altri ospedali (esterna istituzionale o Similalp) si aggiungono dalla colonna Notte della pagina Turni. Nei festivi, ",
         h("b", {}, "½"), " divide la giornata in mattina e pomeriggio (per chi non fa 12 ore)."),
       h("div", { class: "row" },
         gridFile,
@@ -1213,7 +1244,7 @@ const GUIDE = {
     ["In più", "La colonna gialla «In più» mostra chi avanza quel giorno (libero, non a riposo, non assente). Cliccando sul nome gli assegni un'attività della mattina (8-14, es. consulenza) per arrivare alle 38 ore settimanali di media."],
     ["Attività", "Le attività della mattina (consulenze, ambulatorio, day service…) si aggiungono, rinominano ed eliminano in ⚙️ Impostazioni → Attività. Si assegnano dalla colonna «In più» o cliccando su una casella nella vista «per medico»."],
     ["Orari", "Mattina (RESPO e settori) 8-14, pomeriggio 14-20, notte 20-8, festivo 8-20 (oppure 8-14 / 14-20 per chi non fa 12 ore)."],
-    ["Turni extra", "Nella colonna Notte, «⊕» indica un turno extra in un altro ospedale (es. Vitale a Vergato). Si aggiunge cliccando sulla colonna Notte."],
+    ["Turni in altri ospedali", "Nella colonna Notte, «⊕» indica un turno di 12 ore in un altro ospedale (es. Vitale a Loiano), con l'etichetta «Esterna» (istituzionale: conta nelle ore di servizio) o «Similalp» (a gettone: solo registrata). Si aggiunge cliccando sulla colonna Notte; in Medici e statistiche c'è il riepilogo per ospedale."],
     ["A casa e assenti", "Chi è a casa per riposo e chi è assente, giorno per giorno."],
     ["↶ Annulla", "Annulla l'ultima modifica (anche una generazione, un'importazione o una modifica fatta da Pylo)."],
   ],
