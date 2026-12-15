@@ -209,6 +209,8 @@ class App:
                 return self.mobile.publish(b["month"], b.get("announce", True))
             if path == "/api/mobile/unpublish":
                 self.mobile.unpublish(b["month"]); return {"ok": True}
+            if path == "/api/mobile/decide":
+                return self.mobile.decide(b.get("id"), b.get("decision"))
             if path == "/api/mobile/sync":
                 self.mobile.sync(); return self.mobile.status()
             if path == "/api/prospetto":

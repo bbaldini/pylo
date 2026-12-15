@@ -57,6 +57,14 @@ function toast(msg, err) {
 
 // ------------------------------------------------------------------ dati
 let TOKEN = store.get("pylo.token", null);
+// iPhone: l'app sulla schermata Home ha una memoria separata da Safari. La chiave arriva nell'indirizzo (?k=…):
+// la uso solo se questo telefono non ne ha già una (e non è una chiave già scollegata).
+const URL_K = new URLSearchParams(location.search).get("k");
+if (!TOKEN && URL_K && URL_K !== store.get("pylo.badk", null)) { TOKEN = URL_K; store.set("pylo.token", TOKEN); }
+function keyInUrl() {
+  // in Safari tengo la chiave nell'indirizzo: «Aggiungi alla schermata Home» crea un'icona già collegata
+  if (TOKEN && URL_K !== TOKEN) location.replace("/?k=" + encodeURIComponent(TOKEN) + (location.hash.startsWith("#join=") ? "#home" : location.hash));
+}
 let ME = store.get("pylo.cache", null);
 let OFFLINE = false;
 const UI = { tab: "home", month: null, teamDate: today(), reqType: "ferie" };
@@ -84,7 +92,7 @@ async function load(quiet) {
   }
   render();
 }
-function logout() { TOKEN = null; ME = null; store.del("pylo.token"); store.del("pylo.cache"); render(); }
+function logout() { if (URL_K && URL_K === TOKEN) store.set("pylo.badk", URL_K); TOKEN = null; ME = null; store.del("pylo.token"); store.del("pylo.cache"); render(); }
 
 // ------------------------------------------------------------------ navigazione
 function tabs() {
@@ -123,8 +131,9 @@ function renderJoin(v) {
       const j = await r.json();
       if (!r.ok) throw new Error(j.error);
       TOKEN = j.token; store.set("pylo.token", TOKEN);
-      history.replaceState(null, "", "/#home"); UI.tab = "home";
+      UI.tab = "home";
       await load();
+      keyInUrl();
     } catch (e) { toast(e.message, true); }
   };
   v.replaceChildren(h("div", { class: "col join", style: "gap:16px" },
@@ -464,6 +473,6 @@ function renderGestione() {
 // ------------------------------------------------------------------ avvio
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
 route();
-if (TOKEN) load(true);
+if (TOKEN) { load(true); keyInUrl(); }
 setInterval(() => { if (TOKEN && document.visibilityState === "visible") load(true); }, 60000);
 document.addEventListener("visibilitychange", () => { if (TOKEN && document.visibilityState === "visible") load(true); });

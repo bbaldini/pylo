@@ -435,6 +435,31 @@ class Mobile:
         self.kick()
         return {"applied": n}
 
+    def pending(self):
+        """Richieste dai telefoni ancora da approvare o rifiutare (per la pagina Desiderata e assenze)."""
+        return [{"id": r["id"], "doc": r["doc"], "surname": surname_of(self.data, r["doc"]), "type": r["type"],
+                 "typeLabel": TYPE_LABEL.get(r["type"], r["type"]), "kind": KIND_LABEL.get(r.get("kind")) if r.get("kind") else None,
+                 "slot": r.get("slot"), "from": r["from"], "to": r["to"], "note": r.get("note") or "", "created": r.get("created")}
+                for r in self.data.get("requests", []) if r["status"] == "in_attesa"]
+
+    def decide(self, rid, decision):
+        """Approva o rifiuta dal computer. Approvata: entra in desiderata/assenze; la griglia cambia solo dal prospetto."""
+        if decision not in ("approve", "reject"):
+            raise ValueError("Scegli Approva o Rifiuta")
+        with self.svc.store.lock:
+            r = next((x for x in self.data["requests"] if x["id"] == rid), None)
+            if not r or r["status"] != "in_attesa":
+                raise ValueError("Richiesta già decisa o non trovata")
+            r["decidedBy"], r["decidedAt"] = "Pylo desktop", dt.datetime.now().isoformat(timespec="seconds")
+            if decision == "reject":
+                r.update(status="rifiutata", applied=True, outcome="", _dirty=True)
+            else:
+                r.update(status="approvata", _dirty=True)
+                self.add_effect(r)
+            self.svc.store.save()
+        self.kick()
+        return {"ok": True}
+
     # ------------------------------------------------------------ azioni dal desktop
     def publish(self, month, announce=True):
         with self.svc.store.lock:
@@ -504,4 +529,4 @@ class Mobile:
         open_n = len(self.open_requests())
         return {"enabled": c["enabled"], "url": self.public_url() if c["enabled"] else "", "error": self.error,
                 "lastSync": self.last_sync, "linked": self.linked, "months": c["months"], "responsabile": c.get("responsabile"),
-                "open": open_n, "port": c["port"], "local": not c["hubUrl"], "hubUrl": c["hubUrl"]}
+                "open": open_n, "pending": self.pending() if c["enabled"] else [], "port": c["port"], "local": not c["hubUrl"], "hubUrl": c["hubUrl"]}

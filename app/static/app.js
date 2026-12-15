@@ -616,6 +616,26 @@ async function addDoctor(prefill) {
 
 // ------------------------------------------------------------------ DESIDERATA E ASSENZE
 function docSelect(val) { return h("select", {}, S.doctors.map(d => h("option", { value: d.id, selected: d.id === val }, `${d.initials} — ${d.name}`))); }
+// richieste arrivate dai telefoni e non ancora decise: si approvano o rifiutano anche da qui
+function phoneRequestsCard(period) {
+  const P = (S.mobile && S.mobile.pending) || [];
+  if (!P.length) return document.createDocumentFragment();
+  const decide = (r, d) => async () => {
+    try {
+      await busy(d === "approve" ? "Approvo…" : "Rifiuto…", () => api.post("/api/mobile/decide", { id: r.id, decision: d }));
+      toast(d === "approve" ? `Approvata. È nell'elenco qui sotto; i cambi in griglia li trovi in «👁 Prospetto suggerito» (pagina Turni).` : "Rifiutata: il medico lo vede sul telefono.");
+    } finally { refresh(); }
+  };
+  const what = r => r.type === "desiderata" ? `desiderata: ${r.kind || ""}` + (r.slot && r.slot !== "any" && SL[r.slot] ? ` (${SL[r.slot].toLowerCase()})` : "") : r.typeLabel.toLowerCase();
+  return h("div", { class: "card", style: { borderLeft: "4px solid #e07b00", marginBottom: "14px" } },
+    h("h2", {}, `📱 Richieste dai telefoni da decidere (${P.length})`),
+    P.map(r => h("div", { class: "list-item" }, chip(r.doc),
+      h("div", { style: { flex: 1 } }, h("b", {}, period(r)), " — ", what(r), r.note ? h("div", { class: "muted small" }, `«${r.note}»`) : null),
+      h("button", { class: "btn primary", onclick: decide(r, "approve") }, "Approva"),
+      h("button", { class: "btn danger", onclick: decide(r, "reject") }, "Rifiuta"))),
+    h("p", { class: "muted small" }, "Approvata, la richiesta entra nei desiderata o nelle assenze. La griglia non cambia da sola: i cambi suggeriti sono in «👁 Prospetto suggerito» nella pagina Turni."));
+}
+
 async function renderDesiderata(view) {
   const today = iso(now);
   // desiderata
@@ -658,6 +678,7 @@ async function renderDesiderata(view) {
   };
   draw();
   view.replaceChildren(
+    phoneRequestsCard(period),
     h("div", { class: "grid2" },
       h("div", { class: "card", id: "des-form" }, h("h2", {}, "＋ Nuovo desiderata"),
         h("div", { class: "row" }, h("label", { class: "field" }, "Medico", dDoc), h("label", { class: "field" }, "Dal", dFrom), h("label", { class: "field" }, "Al (facoltativo)", dTo)),

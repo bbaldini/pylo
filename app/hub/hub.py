@@ -16,6 +16,7 @@ import hmac
 import json
 import mimetypes
 import os
+import re
 import secrets
 import sys
 import threading
@@ -369,6 +370,19 @@ def make_handler(hub):
                     return self._send(200, data, "text/calendar; charset=utf-8") if data else self._send(404, b"", "text/plain")
                 if u.path == "/hub/api/ping":
                     return self._send(200, {"ok": True})
+                k = q.get("k", "")
+                if k and TOKEN_RE.fullmatch(k) and hub.auth(k):
+                    # iPhone: l'app sulla schermata Home non vede i dati di Safari. La chiave del telefono va
+                    # nell'indirizzo di partenza, così l'icona nasce già collegata (senza chiedere di nuovo il codice).
+                    if u.path in ("/", "", "/index.html"):
+                        with open(os.path.join(STATIC, "index.html"), "rb") as f:
+                            html = f.read().replace(b'href="/manifest.webmanifest"', f'href="/manifest.webmanifest?k={k}"'.encode())
+                        return self._send(200, html, "text/html; charset=utf-8")
+                    if u.path == "/manifest.webmanifest":
+                        with open(os.path.join(STATIC, "manifest.webmanifest"), encoding="utf-8") as f:
+                            man = json.load(f)
+                        man["start_url"] = f"/?k={k}"
+                        return self._send(200, json.dumps(man, ensure_ascii=False).encode(), "application/manifest+json; charset=utf-8")
                 rel = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
                 p = os.path.normpath(os.path.join(STATIC, rel))
                 if not p.startswith(os.path.normpath(STATIC)) or not os.path.isfile(p):
@@ -436,6 +450,7 @@ def make_handler(hub):
     return H
 
 
+TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{20,100}")
 TRUST_PROXY = os.environ.get("PYLO_TRUST_PROXY", "") not in ("", "0", "no")
 
 
