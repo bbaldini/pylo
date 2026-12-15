@@ -153,7 +153,8 @@ class Service:
                 "domani": {k: v for k, v in nxt.items() if not k.startswith("_")}}
 
     # ------------------------------------------------------------ turni extra e attività
-    def set_extra(self, doc, date, typ="N", place="", remove=False, kind="ist"):
+    def set_extra(self, doc, date, typ="N", place="", remove=False, kind="ist", replace=None):
+        """Turno in altro ospedale. `replace` = medico del turno che si sta modificando (si toglie a lui e va a `doc`)."""
         d = core.parse_date(date)
         did = self.doc_id(doc)
         with self.store.lock:
@@ -163,10 +164,12 @@ class Service:
             if remove:
                 ex.pop(did, None)
             else:
-                if typ not in ("N", "G"):
-                    raise ValueError("tipo: N (notte 20-8) o G (giorno 8-20)")
+                if typ not in core.EXTRA_TYPES:
+                    raise ValueError("tipo: N (notte 20-8), G (giorno 8-20) o M (mattina 8-14)")
                 if kind not in ("ist", "alp"):
                     raise ValueError("prestazione: ist (esterna istituzionale) o alp (Similalp)")
+                if replace and self.doc_id(replace) != did:
+                    ex.pop(self.doc_id(replace), None)
                 ex[did] = {"type": typ, "place": (place or "").strip() or "altro ospedale", "kind": kind}
                 for s, x in list(row.items()):
                     if not s.startswith("_") and x == did:

@@ -56,11 +56,17 @@ MONTHS = ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno", "Luglio"
 # gruppi usati nella tabella "turni esclusi per giorno della settimana"
 SLOT_GROUPS = {"settori": ["R1", "R2", "RESPO"], "pomeriggio": ["P", "PP"], "notte": list(NIGHTS), "festivo": list(DAY_FEST)}
 # turni extra orario in altri ospedali (es. Vergato, Loiano, Porretta): {"FV": {"type": "N"|"G", "place": "Vergato"}} in row["_extra"]
-EXTRA_LABEL = {"N": "notte extra", "G": "giorno extra"}
+EXTRA_LABEL = {"N": "notte extra", "G": "giorno extra", "M": "mattina extra"}
 # prestazione esterna: "ist" = esterna istituzionale (orario di servizio, conta nelle ore) | "alp" = Similalp (a gettone,
-# fuori dall'orario di servizio: si tiene solo traccia). Ogni turno esterno dura 12 ore (notte 20-8 o giorno 8-20).
+# fuori dall'orario di servizio: si tiene solo traccia). Turno: notte 20-8 o giorno 8-20 (12 ore), mattina 8-14 (6 ore).
 EXTRA_HOURS = 12
+EXTRA_TYPES = {"N": ("Notte", "20-8", 12), "G": ("Giorno", "8-20", 12), "M": ("Mattina", "8-14", 6)}
 EXTRA_KIND_LABEL = {"ist": "Esterna", "alp": "Similalp"}
+
+
+def extra_hours(e):
+    """Durata del turno esterno: 12 ore notte/giorno, 6 ore mattina."""
+    return EXTRA_TYPES.get((e or {}).get("type") or "N", EXTRA_TYPES["N"])[2]
 
 
 def extra_kind(e):
@@ -73,11 +79,12 @@ def extra_kind(e):
 def extra_service_hours(row, doc):
     """Ore di servizio di un turno esterno istituzionale di quel giorno (0 se non c'è o se è Similalp)."""
     e = (row.get("_extra") or {}).get(doc)
-    return EXTRA_HOURS if e and extra_kind(e) == "ist" else 0
+    return extra_hours(e) if e and extra_kind(e) == "ist" else 0
 
 DEFAULT_RULES = {
     "noNotti": False, "noFestivi": False, "no12h": False, "noPomeriggi": False, "noReparto1": False, "noReparto2": False,
     "faRespo": False,
+    "faEsterne": False,               # fa turni in altri ospedali (esterne istituzionali / Similalp): compare nella finestra ⊕
     "giorniEsclusi": [],              # giorni interi: 0 = lunedì ... 6 = domenica
     "esclusioniSettimanali": {},      # {"1": ["R1","R2","P",...]} turni esclusi in quel giorno della settimana
     "impegniFissi": {},               # {"1": "Ambulatorio"} solo promemoria visibile in tabella
@@ -112,10 +119,10 @@ MCA_EX = [{"id": "over60", "label": "Esenzione over 60", "detail": "Niente notti
 
 def default_data():
     return {
-        "version": 5,
+        "version": 6,
         "doctors": [
             _doc("LB", "Lorenzo Baldini", DOC_COLORS["BALDINI"], {"faRespo": True}, note="Responsabile: fa il RESPO le mattine feriali in cui non serve altrove."),
-            _doc("FV", "Filippa Vitale", DOC_COLORS["VITALE"], note="Può fare turni extra orario (notti e festivi) negli ospedali spoke: Vergato, Loiano, Porretta."),
+            _doc("FV", "Filippa Vitale", DOC_COLORS["VITALE"], {"faEsterne": True}, note="Può fare turni extra orario (notti e festivi) negli ospedali spoke: Vergato, Loiano, Porretta."),
             _doc("MCA", "Maria Chiara Ansaloni", DOC_COLORS["ANSALONI"], MCA_RULES, MCA_EX),
             _doc("AC", "Andrea Cenni", DOC_COLORS["CENNI"], CENNI_RULES, CENNI_EX),
             _doc("LA", "Laila Attanasio", DOC_COLORS["ATTANASIO"]),
@@ -217,7 +224,47 @@ def migrate(d):
                     e["kind"] = extra_kind(e)
                     e["place"] = re.sub(r"\s*\(?\s*simil\s*-?\s*alp\s*\)?", "", str(e.get("place") or ""), flags=re.I).strip() or "altro ospedale"
         d["version"] = 5
+    if d.get("version", 1) < 6:
+        # chi fa turni in altri ospedali: chi ne ha già almeno uno
+        has = {doc for store in ("assignments", "history") for row in d.get(store, {}).values() for doc in (row.get("_extra") or {})}
+        for doc in d["doctors"]:
+            if doc["id"] in has:
+                doc["rules"]["faEsterne"] = True
+        _fix_vitale_luglio_2026(d)
+        d["version"] = 6
     return d
+
+
+# Vitale, luglio 2026: l'import aveva messo «notte Spoke» tutti i giorni dal 12 al 25. Turni veri (dati dal reparto):
+# esterne istituzionali a Vergato + una guardia Similalp il 16. Si corregge solo se quei giorni sono ancora quelli dell'import.
+VITALE_LUGLIO_2026 = {
+    "2026-07-13": ("M", "ist"), "2026-07-14": ("G", "ist"), "2026-07-16": ("G", "alp"), "2026-07-17": ("N", "ist"),
+    "2026-07-20": ("G", "ist"), "2026-07-21": ("M", "ist"), "2026-07-22": ("N", "ist"), "2026-07-24": ("M", "ist"),
+    "2026-07-25": ("G", "ist"),
+}
+
+
+def _fix_vitale_luglio_2026(d):
+    fv = next((x["id"] for x in d["doctors"] if (x.get("name") or "").strip().upper().endswith("VITALE")), None)
+    rows = d.get("assignments", {})
+    if not fv:
+        return
+    days = [(dt.date(2026, 7, 12) + dt.timedelta(days=i)).isoformat() for i in range(14)]
+    cur = [((rows.get(k) or {}).get("_extra") or {}).get(fv) for k in days]
+    if not any(cur) or any(e and "SPOKE" not in str(e.get("place") or "").upper() for e in cur):
+        return                                      # già sistemati a mano (o dati diversi): non si tocca nulla
+    for k in days:
+        row = rows.get(k)
+        if row and row.get("_extra"):
+            row["_extra"].pop(fv, None)
+            if not row["_extra"]:
+                row.pop("_extra")
+    for k, (typ, kind) in VITALE_LUGLIO_2026.items():
+        row = rows.setdefault(k, {})
+        row.setdefault("_extra", {})[fv] = {"type": typ, "place": "Vergato", "kind": kind}
+        for sl, x in list(row.items()):
+            if not sl.startswith("_") and x == fv:
+                row[sl] = None
 
 
 # ---------------------------------------------------------------- archivio
@@ -468,12 +515,12 @@ class Rules:
             e = d - dt.timedelta(days=k)
             for s, x in _row_busy(amap.get(e.isoformat()) or {}):
                 if x == doc and rest_of(s, e, self.settings)[1] >= k:
-                    return f"A casa dopo {SLOT_LABEL.get(s, 'la notte extra' if s == 'XN' else 'il festivo extra').lower()} di {WEEKDAYS[e.weekday()].lower()} {e.day}"
+                    return f"A casa dopo {SLOT_LABEL.get(s, {'XN': 'la notte extra', 'XM': 'la mattina extra'}.get(s, 'il turno extra di 12 ore')).lower()} di {WEEKDAYS[e.weekday()].lower()} {e.day}"
         for k in range(1, self.max_before + 1):
             e = d + dt.timedelta(days=k)
             for s, x in _row_busy(amap.get(e.isoformat()) or {}):
                 if x == doc and rest_of(s, e, self.settings)[0] >= k:
-                    return f"A casa: {WEEKDAYS[e.weekday()].lower()} {e.day} c'è {SLOT_LABEL.get(s, 'la notte extra' if s == 'XN' else 'il festivo extra').lower()}"
+                    return f"A casa: {WEEKDAYS[e.weekday()].lower()} {e.day} c'è {SLOT_LABEL.get(s, {'XN': 'la notte extra', 'XM': 'la mattina extra'}.get(s, 'il turno extra di 12 ore')).lower()}"
         return None
 
     def unavailable(self, doc, d, amap):
@@ -1076,15 +1123,15 @@ def stats(data, year):
                 cell["EXTRA"] += 1
                 place = (e.get("place") or "altro ospedale").strip()
                 if extra_kind(e) == "ist":                    # orario di servizio: entra nelle ore e nella media
-                    cell["EST"] += EXTRA_HOURS
-                    cell["ORE"] += EXTRA_HOURS
+                    cell["EST"] += extra_hours(e)
+                    cell["ORE"] += extra_hours(e)
                     key = "Esterna " + place
                 else:                                          # Similalp: solo traccia, fuori dall'orario di servizio
                     cell["ALP"] += 1
                     key = "Similalp " + place
                 byplace = ext_places.setdefault(doc, {}).setdefault(key, {"turni": 0, "ore": 0})
                 byplace["turni"] += 1
-                byplace["ore"] += EXTRA_HOURS
+                byplace["ore"] += extra_hours(e)
             if planned and not mine and d.weekday() < 6 and doc in free_doctors(data, d, amap, R):
                 cell["INPIU"] += 1
     seen = first_seen(data)

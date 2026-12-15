@@ -69,7 +69,10 @@ const NIGHTS = ["N1", "N3"];
 const DAY_FEST = ["FG", "FM", "FP"];
 const POST = { N1: "P1", N3: "P3" };
 const TIME = () => S.slotTime || {};
-const XLABEL = { N: "notte", G: "giorno" };
+const XLABEL = { N: "notte", G: "giorno", M: "mattina" };
+const XTYPES = [["N", "Notte (20-8, 12 h)", 12], ["G", "Giorno (8-20, 12 h)", 12], ["M", "Mattina (8-14, 6 h)", 6]];
+const XHOURS = t => (XTYPES.find(x => x[0] === t) || XTYPES[0])[2];
+const XSHORT = { N: "n ", G: "g ", M: "m " };
 const XKIND = e => (e.kind === "alp" || (!e.kind && /alp/i.test((e.place || "").replace(/\s/g, "")))) ? "alp" : "ist";
 const XTAG = e => XKIND(e) === "alp" ? h("span", { class: "xtag alp", title: "Similalp (a gettone): fuori dall'orario di servizio" }, "Similalp")
   : h("span", { class: "xtag ist", title: "Esterna istituzionale: orario di servizio, conta nelle ore" }, "Esterna");
@@ -286,7 +289,8 @@ async function sheetByDay(from, to, H, issueMap, yearView, rest) {
       nights.length ? nights.map(s => h("span", { class: "night-item slot" + (issueMap[ds + "|" + s] ? (issueMap[ds + "|" + s].level === "error" ? " bad" : " warn") : ""),
         title: issueMap[ds + "|" + s]?.msg || SL[s], onclick: e => { e.stopPropagation(); pickForSlot(e.currentTarget, ds, s); } },
         h("span", { class: "mini-label" }, POST[s]), chip(row[s]))) : h("span", { class: "muted tiny" }, "guardie"),
-      extras.map(([k, e]) => h("span", { class: "extra-item", title: `${XKIND(e) === "alp" ? "Similalp" : "Esterna istituzionale"}: ${docById(k)?.name || k}, ${XLABEL[e.type] || ""} a ${e.place}` }, "⊕ ", nm(k), " ", h("small", {}, (e.type === "G" ? "g " : "n ") + (e.place || "")), " ", XTAG(e))));
+      extras.map(([k, e]) => h("span", { class: "extra-item", title: `${XKIND(e) === "alp" ? "Similalp" : "Esterna istituzionale"}: ${docById(k)?.name || k}, ${XLABEL[e.type] || ""} a ${e.place} (clicca per modificare)`,
+        onclick: ev => { ev.stopPropagation(); askExtra(ds, H, k); } }, "⊕ ", nm(k), " ", h("small", {}, (XSHORT[e.type] || "n ") + (e.place || "")), " ", XTAG(e))));
     const att = Object.entries(row._att || {}).map(([k, v]) => `${nm(k)} ${v}`);
     rows.push(h("tr", { class: (t === "festivo" ? "fest " : t === "prefestivo" ? "pref " : "") + (ds === today ? "today" : ""), "data-date": ds },
       h("td", { class: "date" }, `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`),
@@ -315,30 +319,47 @@ async function nightMenu(anchor, ds, H) {
     cur.includes(s) ? "✅" : "⬜", h("span", {}, SL[s]), h("span", { class: "why", style: { color: "var(--dim)" } }, cur.includes(s) ? "tocca al reparto (clicca per togliere)" : "la copre il gruppo guardie")));
   const extra = isFest(ds, H) ? [h("hr"), h("button", { class: "opt", onclick: () => tog("SPLIT") }, ((g.split || []).includes(ds) ? "✅" : "⬜") + " Festivo diviso in mattina 8-14 + pomeriggio 14-20 (per chi non fa 12 h)")] : [];
   const row = S.assignments[ds] || {};
-  const ex = Object.entries(row._extra || {}).map(([k, e]) => h("button", { class: "opt", onclick: async () => { await api.post("/api/extra", { doc: k, date: ds, remove: true }); closePop(); refresh(); } },
-    "⊕", h("span", {}, `${docById(k)?.name || k}: ${XLABEL[e.type]} a ${e.place} · ${XKIND(e) === "alp" ? "Similalp" : "Esterna istituzionale"}`), h("span", { class: "why" }, "togli")));
+  const ex = Object.entries(row._extra || {}).map(([k, e]) => h("div", { class: "row", style: { gap: "4px" } },
+    h("button", { class: "opt", style: { flex: "1" }, title: "Cambia medico, turno, ospedale o prestazione", onclick: () => { closePop(); askExtra(ds, H, k); } },
+      "⊕", h("span", {}, `${docById(k)?.name || k}: ${XLABEL[e.type]} a ${e.place} · ${XKIND(e) === "alp" ? "Similalp" : "Esterna istituzionale"}`), h("span", { class: "why" }, "modifica")),
+    h("button", { class: "opt", style: { flex: "0 0 auto" }, onclick: async () => { await api.post("/api/extra", { doc: k, date: ds, remove: true }); closePop(); refresh(); } }, h("span", { class: "why" }, "togli"))));
   openPop(anchor, [h("h4", {}, `Notti · ${fmtDate(ds)}`), opts, extra, h("hr"), ex,
     h("button", { class: "opt", onclick: () => { closePop(); askExtra(ds, H); } }, "⊕ Aggiungi un turno in altro ospedale (esterna istituzionale o Similalp)…")]);
 }
-async function askExtra(ds, H) {
-  const who = docSelect(S.doctors.find(d => d.id === "FV") ? "FV" : UI.doc);
-  const typ = h("select", {}, h("option", { value: "N", selected: !isFest(ds, H) }, "Notte (20-8, 12 h)"), h("option", { value: "G", selected: isFest(ds, H) }, "Giorno (8-20, 12 h)"));
+// chi fa turni in altri ospedali: si sceglie nel profilo del medico («Fa turni in altri ospedali»)
+const extraDocs = () => S.doctors.filter(d => d.active && d.rules.faEsterne);
+async function askExtra(ds, H, editDoc) {
+  const cur = editDoc ? ((S.assignments[ds] || {})._extra || {})[editDoc] : null;
+  const pool = extraDocs();
+  const allDocs = h("input", { type: "checkbox" });
+  const who = h("select", {});
+  const fillWho = () => {
+    const list = allDocs.checked || !pool.length ? S.doctors.filter(d => d.active || d.id === editDoc) : pool.concat(editDoc && !pool.some(d => d.id === editDoc) && docById(editDoc) ? [docById(editDoc)] : []);
+    const sel = who.value || editDoc || (pool[0] || {}).id || UI.doc;
+    who.replaceChildren(...list.map(d => h("option", { value: d.id, selected: d.id === sel }, `${d.initials} — ${d.name}`)));
+  };
+  allDocs.onchange = fillWho; fillWho();
+  const t0 = cur ? cur.type : (isFest(ds, H) ? "G" : "N");
+  const typ = h("select", {}, XTYPES.map(([v, l]) => h("option", { value: v, selected: v === t0 }, l)));
   const list = h("datalist", { id: "hospitals" }, HOSPITALS.map(p => h("option", { value: p })));
-  const place = h("input", { type: "text", list: "hospitals", placeholder: "es. Loiano", value: "Loiano" });
-  const kind = h("select", {}, h("option", { value: "ist" }, "Esterna istituzionale (orario di servizio)"), h("option", { value: "alp" }, "Similalp (a gettone)"));
+  const place = h("input", { type: "text", list: "hospitals", placeholder: "es. Loiano", value: cur ? cur.place : "Loiano" });
+  const k0 = cur ? XKIND(cur) : "ist";
+  const kind = h("select", {}, h("option", { value: "ist", selected: k0 === "ist" }, "Esterna istituzionale (orario di servizio)"), h("option", { value: "alp", selected: k0 === "alp" }, "Similalp (a gettone)"));
   const hint = h("p", { class: "muted small" });
   const upd = () => hint.textContent = kind.value === "ist"
-    ? "Orario di servizio: le 12 ore contano nelle ore lavorate e nella media settimanale, e nelle statistiche compare come «Esterna " + (place.value || "…") + "»."
+    ? `Orario di servizio: le ${XHOURS(typ.value)} ore contano nelle ore lavorate e nella media settimanale, e nelle statistiche compare come «Esterna ${place.value || "…"}».`
     : "Similalp: resta registrata con il suo tag, ma NON entra nell'orario di servizio. Quel giorno la persona non è disponibile e dopo una notte fa il riposo.";
-  kind.onchange = upd; place.oninput = upd; upd();
-  const v = await modal(`Turno in altro ospedale · ${fmtDate(ds)}`, h("div", {}, list, h("div", { class: "row" }, h("label", { class: "field" }, "Medico", who), h("label", { class: "field" }, "Turno", typ), h("label", { class: "field" }, "Ospedale", place)),
+  kind.onchange = upd; place.oninput = upd; typ.onchange = upd; upd();
+  const v = await modal(`${cur ? "Modifica turno" : "Turno"} in altro ospedale · ${fmtDate(ds)}`, h("div", {}, list, h("div", { class: "row" }, h("label", { class: "field" }, "Medico", who), h("label", { class: "field" }, "Turno", typ), h("label", { class: "field" }, "Ospedale", place)),
+    h("label", { class: "switch small", style: { marginTop: "6px" } }, allDocs, pool.length ? "Mostra tutti i medici (non solo chi fa turni in altri ospedali)" : "Nessun medico ha «Fa turni in altri ospedali» nel profilo: li mostro tutti"),
     h("div", { class: "row", style: { marginTop: "8px" } }, h("label", { class: "field" }, "Prestazione", kind)), hint),
-    [{ label: "Annulla", value: null }, { label: "Aggiungi", value: "ok", cls: "primary" }]);
+    [{ label: "Annulla", value: null }, { label: cur ? "Salva" : "Aggiungi", value: "ok", cls: "primary" }]);
   if (v !== "ok") return;
   if (!place.value.trim()) return toast("Scrivi l'ospedale", true);
-  const iss = await api.post("/api/extra", { doc: who.value, date: ds, type: typ.value, place: place.value.trim(), kind: kind.value });
+  const iss = await api.post("/api/extra", { doc: who.value, date: ds, type: typ.value, place: place.value.trim(), kind: kind.value, replace: editDoc || null });
   const bad = iss.filter(i => i.level === "error");
-  toast(bad.length ? "Turno extra aggiunto: attenzione, " + bad[0].msg : "Turno extra aggiunto", !!bad.length); refresh();
+  const done = cur ? "Turno extra modificato" : "Turno extra aggiunto";
+  toast(bad.length ? done + ": attenzione, " + bad[0].msg : done, !!bad.length); refresh();
 }
 const actList = () => S.settings.activities || (S.activities || []).map(n => ({ name: n, hours: 6, time: "8-14" }));
 async function activityMenu(anchor, ds, id) {
@@ -576,7 +597,8 @@ function profileEditor(doc) {
   const color = h("input", { type: "color", value: doc.color, style: { width: "60px", height: "38px", padding: "2px" } });
   const active = h("input", { type: "checkbox", checked: doc.active });
   const toggles = [["noNotti", "Non fa le notti"], ["no12h", "Non fa turni di 12 ore (notti e festivo giorno intero)"], ["noFestivi", "Non fa nessun festivo"], ["noPomeriggi", "Non fa i pomeriggi"],
-    ["noReparto1", "Non va in Settore 1"], ["noReparto2", "Non va in Settore 2"], ["faRespo", "Fa il RESPO (le mattine feriali in cui avanza)"]]
+    ["noReparto1", "Non va in Settore 1"], ["noReparto2", "Non va in Settore 2"], ["faRespo", "Fa il RESPO (le mattine feriali in cui avanza)"],
+    ["faEsterne", "Fa turni in altri ospedali (esterne istituzionali o Similalp: Vergato, Loiano, Porretta…)"]]
     .map(([k, l]) => h("label", { class: "switch" }, h("input", { type: "checkbox", checked: !!r[k], onchange: e => (r[k] = e.target.checked) }), l));
   const wdNames = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"];
   const week = h("table", { class: "plain week" }, h("thead", {}, h("tr", {}, h("th", {}, "Giorno"), h("th", {}, "Tutto il giorno"), WEEK_COLS.map(([, l]) => h("th", {}, l)), h("th", {}, "Impegno fisso"))),
@@ -1244,7 +1266,7 @@ const GUIDE = {
     ["In più", "La colonna gialla «In più» mostra chi avanza quel giorno (libero, non a riposo, non assente). Cliccando sul nome gli assegni un'attività della mattina (8-14, es. consulenza) per arrivare alle 38 ore settimanali di media."],
     ["Attività", "Le attività della mattina (consulenze, ambulatorio, day service…) si aggiungono, rinominano ed eliminano in ⚙️ Impostazioni → Attività. Si assegnano dalla colonna «In più» o cliccando su una casella nella vista «per medico»."],
     ["Orari", "Mattina (RESPO e settori) 8-14, pomeriggio 14-20, notte 20-8, festivo 8-20 (oppure 8-14 / 14-20 per chi non fa 12 ore)."],
-    ["Turni in altri ospedali", "Nella colonna Notte, «⊕» indica un turno di 12 ore in un altro ospedale (es. Vitale a Loiano), con l'etichetta «Esterna» (istituzionale: conta nelle ore di servizio) o «Similalp» (a gettone: solo registrata). Si aggiunge cliccando sulla colonna Notte; in Medici e statistiche c'è il riepilogo per ospedale."],
+    ["Turni in altri ospedali", "Nella colonna Notte, «⊕» indica un turno in un altro ospedale (es. Vitale a Vergato): notte 20-8 o giorno 8-20 (12 h), oppure mattina 8-14 (6 h), con l'etichetta «Esterna» (istituzionale: conta nelle ore di servizio) o «Similalp» (a gettone: solo registrata). Si aggiunge cliccando sulla colonna Notte; cliccando su «⊕» lo si modifica (anche il medico). Chi fa questi turni si sceglie nel profilo del medico («Fa turni in altri ospedali»); in Medici e statistiche c'è il riepilogo per ospedale."],
     ["A casa e assenti", "Chi è a casa per riposo e chi è assente, giorno per giorno."],
     ["↶ Annulla", "Annulla l'ultima modifica (anche una generazione, un'importazione o una modifica fatta da Pylo)."],
   ],

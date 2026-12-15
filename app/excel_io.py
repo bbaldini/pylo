@@ -122,7 +122,7 @@ def export_year(data, year, path):
             ward_codes = row.get("_ward") or {}
             for col, sl in ((9, "N1"), (10, "N3")):
                 line[col] = S(row.get(sl)) if row.get(sl) else ward_codes.get(sl, "")
-            line[11] = ", ".join(f"{S(k)} {'n' if e.get('type') == 'N' else 'g'} {e.get('place') or ''}".strip()
+            line[11] = ", ".join(f"{S(k)} {({'N': 'n', 'M': 'm'}).get(e.get('type'), 'g')} {e.get('place') or ''}".strip()
                                  + (" (simil ALP)" if core.extra_kind(e) == "alp" else "") for k, e in (row.get("_extra") or {}).items())
             # guardie: chi fa la notte quel giorno e chi è a casa per la guardia
             guard = [x for s, x in core._row_busy(row) if s in core.NIGHTS or s == "XN"]
@@ -476,7 +476,9 @@ def _parse_ward_sheet(title, rows, data, year, aliases, report):
                 if kind == "doc":
                     txt = _norm(str(v))
                     place = next((p.capitalize() for p in ("VERGATO", "LOIANO", "PORRETTA", "BUDRIO", "BENTIVOGLIO", "BAZZANO", "SAN GIOVANNI") if p in txt), "Spoke")
-                    if re.search(r"\bN\b|NOTT", txt):
+                    if re.search(r"\bM\b|MATT", txt):
+                        typ = "M"
+                    elif re.search(r"\bN\b|NOTT", txt):
                         typ = "N"
                     elif re.search(r"\bG\b|GIORN", txt) or festivo:
                         typ = "G"
