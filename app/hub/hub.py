@@ -6,7 +6,7 @@ server in cloud:  python -m hub.hub --port 8810 --data /percorso/dati --admin-ke
 Cosa contiene (solo il minimo che serve ai telefoni):
 - i medici (sigla, nome, cognome, chi è il responsabile);
 - i turni dei mesi pubblicati: per ogni medico i suoi, e il calendario del team (senza il motivo delle assenze);
-- annunci, richieste (ferie, malattia, desiderata, corsi/congressi) e le disponibilità chieste per coprire i turni.
+- annunci, richieste (ferie, malattia, Legge 104, desiderata, corsi/congressi) e le disponibilità chieste per coprire i turni.
 I telefoni entrano con un codice monouso generato da Pylo desktop; il codice diventa un gettone personale.
 """
 import argparse
@@ -33,7 +33,10 @@ except ImportError:              # avviato come script
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(getattr(sys, "_MEIPASS", ""), "hub", "static") if getattr(sys, "_MEIPASS", None) else os.path.join(HERE, "static")
 
-TYPES = {"ferie": "Ferie", "malattia": "Malattia", "desiderata": "Desiderata", "corso": "Corso / congresso"}
+TYPES = {"ferie": "Ferie", "malattia": "Malattia", "l104": "Legge 104", "desiderata": "Desiderata", "corso": "Corso / congresso"}
+NO_REJECT = {"malattia", "l104"}        # registrate subito: non si approvano né si rifiutano
+L104_MAX = 3                            # giorni di permesso Legge 104 al mese
+MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"]
 KINDS = {"libero": "libero", "vorrei": "vorrei il turno", "non_vorrei": "non vorrei il turno"}
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -92,6 +95,7 @@ class Hub:
             for k in ("shifts", "team", "months", "festivi", "ward"):
                 if k in body:
                     st[k] = body[k]
+            st["caps"] = list(body.get("caps") or [])     # cosa sa gestire Pylo desktop (es. «l104»)
             byid = {r["id"]: r for r in st["requests"]}
             for d in body.get("decisions", []):
                 r = byid.get(d["id"])
@@ -184,14 +188,14 @@ class Hub:
                "shifts": st["shifts"].get(doc, []), "team": st["team"],
                "announcements": sorted(st["announcements"], key=lambda a: a["at"], reverse=True)[:30],
                "requests": sorted([r for r in st["requests"] if r["doc"] == doc], key=lambda r: r["created"], reverse=True),
-               "polls": polls, "syncedAt": st["syncedAt"], "calToken": self.cal_token(doc),
+               "polls": polls, "syncedAt": st["syncedAt"], "caps": st.get("caps", []), "calToken": self.cal_token(doc),
                "doctors": {k: v["surname"] for k, v in st["doctors"].items()},
                "colors": {v["surname"]: v.get("color") for v in st["doctors"].values() if v.get("color")}}
         if d.get("responsabile"):
             reqs = sorted(st["requests"], key=lambda r: r["created"], reverse=True)
             out["admin"] = {
                 "requests": [dict(r, surname=self.surname(r["doc"])) for r in reqs
-                             if r["status"] == "in_attesa" or (r["type"] == "malattia" and not r.get("applied"))],
+                             if r["status"] == "in_attesa" or (r["type"] in NO_REJECT and not r.get("applied"))],
                 "polls": [dict(p, answers={self.surname(k): v for k, v in p["answers"].items()},
                                asked=[self.surname(x) for x in p["asked"]]) for p in st["polls"]],
             }
@@ -199,23 +203,43 @@ class Hub:
 
     def add_request(self, doc, b):
         typ = b.get("type")
-        if typ not in TYPES:
+        if typ not in TYPES or (typ == "l104" and "l104" not in self.st.get("caps", [])):
             raise ValueError("Tipo di richiesta non valido")
         f, t = _pdate(b["from"]), _pdate(b.get("to") or b["from"])
         if t < f:
             raise ValueError("La data di fine è prima di quella di inizio")
         if (t - f).days > 120:
             raise ValueError("Periodo troppo lungo (massimo 4 mesi)")
+        if typ == "l104":
+            self._check_104(doc, f, t)
         kind = b.get("kind") if typ == "desiderata" else None
         if typ == "desiderata" and kind not in KINDS:
             raise ValueError("Scegli cosa desideri")
         r = {"id": uuid.uuid4().hex[:12], "doc": doc, "type": typ, "from": f.isoformat(), "to": t.isoformat(),
              "kind": kind, "slot": b.get("slot") or "any", "note": (b.get("note") or "")[:500], "created": _now(),
-             "status": "registrata" if typ == "malattia" else "in_attesa", "applied": False}
+             "status": "registrata" if typ in NO_REJECT else "in_attesa", "applied": False}
         with self.lock:
             self.st["requests"].append(r)
             self.save()
         return r
+
+    def _check_104(self, doc, f, t):
+        """Legge 104: al massimo L104_MAX giorni nello stesso mese (contando quelli già comunicati)."""
+        days = {}
+        for r in self.st["requests"]:
+            if r["doc"] == doc and r["type"] == "l104" and r["status"] not in ("ritirata", "rifiutata"):
+                d = _pdate(r["from"])
+                while d <= _pdate(r["to"]):
+                    days.setdefault(d.strftime("%Y-%m"), set()).add(d)
+                    d += dt.timedelta(days=1)
+        d = f
+        while d <= t:
+            days.setdefault(d.strftime("%Y-%m"), set()).add(d)
+            d += dt.timedelta(days=1)
+        for ym, ds in sorted(days.items()):
+            if len(ds) > L104_MAX:
+                y, m = ym.split("-")
+                raise ValueError(f"Legge 104: al massimo {L104_MAX} giorni al mese; a {MESI[int(m) - 1]} {y} sarebbero {len(ds)}")
 
     def cancel_request(self, doc, rid):
         with self.lock:
@@ -240,8 +264,8 @@ class Hub:
             r = next((x for x in self.st["requests"] if x["id"] == rid), None)
             if not r:
                 raise ValueError("Richiesta non trovata")
-            if r["type"] == "malattia":
-                raise ValueError("La malattia non si può rifiutare")
+            if r["type"] in NO_REJECT:
+                raise ValueError(("La malattia" if r["type"] == "malattia" else "La Legge 104") + " non si può rifiutare")
             if r["status"] != "in_attesa":
                 raise ValueError("Richiesta già decisa")
             r["status"] = "approvata" if decision == "approve" else "rifiutata"

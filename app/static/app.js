@@ -979,7 +979,7 @@ async function openProspetto() {
       h("td", {}, c.to ? h("span", { class: "pill orange" }, c.toName) : c.slot === "RESPO" ? "—" : h("span", { class: "pill err" }, "scoperto")),
       h("td", { class: "muted small" }, `${it.surname}, ${it.typeLabel.toLowerCase()}: ${c.why}`))));
     const status = it => it.decidable ? (dec[it.id] === "approve" ? ["Approvata", ""] : dec[it.id] === "reject" ? ["Rifiutata", "err"] : [it.noFit ? "Da concordare" : "Da decidere", "warn"])
-      : it.type === "malattia" ? ["Malattia", "err"] : ["Approvata dal telefono", ""];
+      : it.type === "malattia" ? ["Malattia", "err"] : it.type === "l104" ? ["Legge 104", "err"] : ["Approvata dal telefono", ""];
     const cards = p.items.map(it => {
       const [sl, sc] = status(it);
       const pick = v => async () => { dec[it.id] = dec[it.id] === v ? undefined : v; await draw(); };
@@ -988,6 +988,7 @@ async function openProspetto() {
         h("div", { class: "small muted" }, fmtRangeD(it.from, it.to) + (it.note ? ` · «${it.note}»` : "")),
         h("div", { class: "small" }, it.text),
         it.type === "malattia" ? h("div", { class: "small muted" }, "Non si rifiuta. Pylo propone solo chi ha detto sì sul telefono: se manca qualcuno, chiedi al reparto dall'app o sistema a mano.") : null,
+        it.type === "l104" ? h("div", { class: "small muted" }, "Permesso Legge 104: non si rifiuta. Esenta dai turni di quei giorni, notte inclusa; Pylo propone i sostituti con le regole di sempre.") : null,
         it.noFit && it.decidable ? h("div", { class: "small", style: { color: "#9a4a00" } }, `Nessuna soluzione con le regole: parlane con ${it.surname} prima di decidere.`) : null,
         it.decidable ? h("div", { class: "row" },
           h("button", { class: "btn" + (dec[it.id] === "approve" ? " primary" : ""), onclick: pick("approve") }, it.noFit ? "Approva comunque" : "Approva"),
@@ -1017,7 +1018,7 @@ function mobileCard() {
   const set = async patch => { try { await busy("Un attimo…", () => api.post("/api/mobile/settings", patch)); } finally { refresh(); } };
   const card = h("div", { class: "card" }, h("h2", {}, M.enabled && !M.local ? "📱 Pylo Mobile" : "📱 Pylo Mobile (prova in rete locale)"),
     h("label", { class: "switch" }, h("input", { type: "checkbox", checked: !!M.enabled, onchange: e => set({ enabled: e.target.checked }) }),
-      h("span", {}, "Attiva la web app per i telefoni dei medici", h("div", { class: "muted small" }, "Turni, calendario, PDF, annunci e richieste (ferie, malattia, desiderata, corsi) sul telefono di ognuno."))));
+      h("span", {}, "Attiva la web app per i telefoni dei medici", h("div", { class: "muted small" }, "Turni, calendario, PDF, annunci e richieste (ferie, malattia, Legge 104, desiderata, corsi) sul telefono di ognuno."))));
   if (!M.enabled) return card;
   const resp = h("select", { onchange: e => set({ responsabile: e.target.value }) }, S.doctors.filter(d => d.active).map(d => h("option", { value: d.id, selected: d.id === M.responsabile }, d.name)));
   const invite = async d => {

@@ -154,7 +154,8 @@ const STATUS = {
   in_attesa: ["In attesa", "wait"], approvata: ["Approvata", "ok"], rifiutata: ["Non accolta", "no"],
   registrata: ["Registrata", "grey"], ritirata: ["Ritirata", "grey"],
 };
-const TYPE = { ferie: "Ferie", malattia: "Malattia", desiderata: "Desiderata", corso: "Corso / congresso" };
+const TYPE = { ferie: "Ferie", malattia: "Malattia", l104: "Legge 104", desiderata: "Desiderata", corso: "Corso / congresso" };
+const NO_REJECT = ["malattia", "l104"];
 const KIND = { libero: "libero", vorrei: "vorrei il turno", non_vorrei: "non vorrei il turno" };
 function reqStatus(r) {
   if (r.status === "in_attesa" && r.preview && r.preview.noFit) return ["Da concordare", "wait"];
@@ -167,6 +168,7 @@ function reqSub(r) {
   if (r.status === "in_attesa") return "Inviata il " + fmtDay(r.created);
   if (r.statusNote) return r.statusNote;
   if (r.type === "malattia") return "Il responsabile riorganizza i turni sentendo i colleghi";
+  if (r.type === "l104") return "Il responsabile riorganizza i turni di quei giorni";
   return r.decidedAt ? "Decisa il " + fmtDay(r.decidedAt) : "";
 }
 function reqRow(r, withCancel) {
@@ -378,10 +380,11 @@ function whoChip(name, mine) {
 const HINT = {
   ferie: "Il responsabile la approva o la rifiuta. Pylo gli prepara un prospetto dei cambi; i tuoi turni cambiano solo dopo l'approvazione.",
   malattia: "Viene registrata subito, non serve approvazione. Il responsabile riorganizza i tuoi turni dopo aver sentito i colleghi.",
+  l104: "Permesso Legge 104: viene registrato subito, non serve approvazione. Ogni giorno ti esenta dai turni di quella giornata, notte inclusa. Al massimo 3 giorni al mese.",
   desiderata: "Il responsabile la approva o la rifiuta. Se non c'è modo di accontentarti, ne parlate prima che decida.",
   corso: "Il responsabile la approva o la rifiuta. Pylo gli prepara un prospetto dei cambi; i tuoi turni cambiano solo dopo l'approvazione.",
 };
-const PH = { ferie: "Facoltativa", malattia: "Numero di protocollo del certificato (facoltativo)", desiderata: "Es. matrimonio di mio fratello", corso: "Nome del corso o congresso, città" };
+const PH = { ferie: "Facoltativa", malattia: "Numero di protocollo del certificato (facoltativo)", l104: "Facoltativa", desiderata: "Es. matrimonio di mio fratello", corso: "Nome del corso o congresso, città" };
 function renderRichieste() {
   const t = UI.reqType;
   const from = h("input", { class: "inp", type: "date", value: today() });
@@ -395,20 +398,20 @@ function renderRichieste() {
     try {
       await api("/m/api/request", { type: t, from: from.value, to: to.value || from.value, kind: t === "desiderata" ? kind.value : null,
         slot: t === "desiderata" && kind.value !== "libero" ? slot.value : "any", note: note.value });
-      toast(t === "malattia" ? "Malattia comunicata. Guarisci presto!" : "Richiesta inviata al responsabile");
+      toast(t === "malattia" ? "Malattia comunicata. Guarisci presto!" : t === "l104" ? "Permesso 104 comunicato al responsabile" : "Richiesta inviata al responsabile");
       note.value = ""; load(true);
     } catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
   };
-  const sendBtn = h("button", { class: "btn primary block", onclick: e => send(e.currentTarget) }, t === "malattia" ? "Comunica la malattia" : "Invia al responsabile");
+  const sendBtn = h("button", { class: "btn primary block", onclick: e => send(e.currentTarget) }, t === "malattia" ? "Comunica la malattia" : t === "l104" ? "Comunica il permesso 104" : "Invia al responsabile");
   const reqs = ME.requests || [];
   return [
     h("h1", {}, "Nuova richiesta"),
-    h("div", { class: "types", role: "group", "aria-label": "Tipo di richiesta" }, Object.entries(TYPE).map(([k, l]) =>
+    h("div", { class: "types", role: "group", "aria-label": "Tipo di richiesta" }, Object.entries(TYPE).filter(([k]) => k !== "l104" || (ME.caps || []).includes("l104")).map(([k, l]) =>
       h("button", { class: k === t ? "on" : "", "aria-pressed": k === t ? "true" : "false", onclick: () => { UI.reqType = k; render(); } }, l))),
     h("div", { class: "card pad col", style: "gap:12px" },
       h("div", { class: "row", style: "gap:10px" }, h("label", { class: "f" }, "Dal", from), h("label", { class: "f" }, "Al", to)),
       t === "desiderata" ? h("div", { class: "row", style: "gap:10px" }, h("label", { class: "f" }, "Cosa desideri", kind), h("label", { class: "f" }, "Quale turno", slot)) : null,
-      h("label", { class: "f" }, t === "malattia" ? "Nota" : "Nota per il responsabile", note),
+      h("label", { class: "f" }, NO_REJECT.includes(t) ? "Nota" : "Nota per il responsabile", note),
       h("div", { class: "hint" }, HINT[t])),
     sendBtn,
     h("h2", {}, "Inviate"),
@@ -420,7 +423,7 @@ function renderRichieste() {
 function renderGestione() {
   if (!ME.admin) return [h("h1", {}, "Gestione"), h("div", { class: "card empty" }, "Solo per il responsabile.")];
   const reqs = ME.admin.requests;
-  const sick = reqs.filter(r => r.type === "malattia");
+  const sick = reqs.filter(r => NO_REJECT.includes(r.type));
   const pend = reqs.filter(r => r.status === "in_attesa");
   const polls = ME.admin.polls || [];
   const ann = h("textarea", { class: "inp", rows: "2", placeholder: "Es. riunione di reparto giovedì alle 14:30" });
@@ -435,7 +438,7 @@ function renderGestione() {
     ...sick.map(r => {
       const ps = polls.filter(p => p.request === r.id);
       return h("div", { class: "card pad col alarm", style: "gap:9px" },
-        h("div", { class: "between" }, h("b", {}, `${r.surname} · Malattia ${fmtRange(r.from, r.to)}`), h("span", { class: "pill no" }, "non rifiutabile")),
+        h("div", { class: "between" }, h("b", {}, `${r.surname} · ${TYPE[r.type]} ${fmtRange(r.from, r.to)}`), h("span", { class: "pill no" }, "non rifiutabile")),
         h("span", { class: "small", style: "color:var(--dim)" }, r.preview ? r.preview.text : "In attesa di Pylo sul computer…"),
         ps.length ? h("div", { class: "hint col", style: "gap:4px" }, h("b", { class: "small" }, "Disponibilità chieste al reparto"),
           ps.map(p => {
@@ -444,7 +447,7 @@ function renderGestione() {
             const wait = p.asked.filter(x => !(x in p.answers));
             return h("span", { class: "small" }, h("b", {}, `${fmtDay(p.date)} ${p.label}: `), si.length ? "sì " + si.join(", ") : "nessun sì", no.length ? " · no " + no.join(", ") : "", wait.length ? " · da rispondere " + wait.join(", ") : "");
           })) : null,
-        h("button", { class: "btn", onclick: async () => {
+        r.type !== "malattia" ? null : h("button", { class: "btn", onclick: async () => {
           try { const x = await api("/m/api/admin/ask-cover", { id: r.id }); toast(x.polls ? "Richiesta inviata ai colleghi" : "Già chiesto per tutti i turni"); load(true); } catch (e) { toast(e.message, true); }
         } }, ps.length ? "Chiedi anche per i turni nuovi" : "Chiedi chi può coprire"));
     }),

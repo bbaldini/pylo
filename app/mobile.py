@@ -2,7 +2,7 @@
 
 - Pylo desktop avvia l'hub (per ora sul computer, in rete locale) e ogni 20 secondi si sincronizza: manda medici e turni
   dei mesi pubblicati, riceve richieste dai telefoni e disponibilità dei colleghi.
-- Malattia: viene registrata subito (assenza), non si rifiuta; i turni NON si spostano da soli.
+- Malattia e Legge 104: registrate subito (assenza, notte inclusa), non si rifiutano; i turni NON si spostano da soli.
 - Ferie, desiderata, corsi/congressi: il responsabile approva o rifiuta (dal telefono o dal prospetto).
 - La griglia definitiva cambia solo da «Prospetto suggerito» → «Applica alla griglia».
 """
@@ -19,8 +19,8 @@ import uuid
 
 import core
 
-TYPE_LABEL = {"ferie": "Ferie", "malattia": "Malattia", "desiderata": "Desiderata", "corso": "Corso / congresso"}
-ABS_TYPE = {"ferie": "ferie", "malattia": "malattia", "corso": "corso/congresso"}
+TYPE_LABEL = {"ferie": "Ferie", "malattia": "Malattia", "l104": "Legge 104", "desiderata": "Desiderata", "corso": "Corso / congresso"}
+ABS_TYPE = {"ferie": "ferie", "malattia": "malattia", "l104": "L104", "corso": "corso/congresso"}
 KIND_LABEL = {"libero": "libero", "vorrei": "vorrei il turno", "non_vorrei": "non vorrei il turno"}
 MORNING = {"RESPO", "R1", "R2", "FG", "FM"}
 WD = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]
@@ -220,7 +220,7 @@ class Mobile:
                 reqs = self.data["requests"]
                 decisions = [{k: r.get(k) for k in ("id", "status", "outcome", "applied", "decidedBy", "decidedAt", "statusNote")}
                              for r in reqs if r.get("_dirty")]
-                body = {"doctors": self.doctors_payload(), **self.publish_payload(), "decisions": decisions,
+                body = {"doctors": self.doctors_payload(), **self.publish_payload(), "decisions": decisions, "caps": ["l104"],
                         "announcements": list(self.data["mobileOutbox"]),
                         "closePolls": [r["id"] for r in reqs if r.get("applied")]}
                 try:
