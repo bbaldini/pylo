@@ -71,7 +71,11 @@ DEFAULT_REST = {   # [giorni a casa prima, giorni a casa dopo]
 REST_LABEL = {"N_fer": "Notte feriale", "N_pre": "Notte prefestiva (sabato o vigilia)", "N_fest": "Notte festiva (domenica o festivo)",
               "FG": "Festivo giorno 12 h", "FHALF": "Festivo mezza giornata"}
 
-PALETTE = ["#0f8a5f", "#2f6fb5", "#b5562f", "#7a4fb5", "#b58a1f", "#2fa3a3", "#b52f6f", "#5f7a2f"]
+PALETTE = ["#1e63c4", "#1f9447", "#9a6bd6", "#d9690a", "#d6478a", "#8a5a2e", "#1a9aa6", "#5b6b82"]
+OLD_PALETTE = ["#0f8a5f", "#2f6fb5", "#b5562f", "#7a4fb5", "#b58a1f", "#2fa3a3", "#b52f6f", "#5f7a2f"]
+# colori ben distinguibili, scelti dal reparto (niente giallo né rosso: si confondono con avvisi e scoperti)
+DOC_COLORS = {"BALDINI": "#1e63c4", "ANSALONI": "#9a6bd6", "CENNI": "#d9690a", "ATTANASIO": "#d6478a",
+              "VITALE": "#1f9447", "BAIGORRIA": "#8a5a2e"}
 
 
 def _doc(initials, name, color, rules=None, exemptions=None, note=""):
@@ -90,13 +94,13 @@ MCA_EX = [{"id": "over60", "label": "Esenzione over 60", "detail": "Niente notti
 
 def default_data():
     return {
-        "version": 3,
+        "version": 4,
         "doctors": [
-            _doc("LB", "Lorenzo Baldini", PALETTE[0], {"faRespo": True}, note="Responsabile: fa il RESPO le mattine feriali in cui non serve altrove."),
-            _doc("FV", "Filippa Vitale", PALETTE[1], note="Può fare turni extra orario (notti e festivi) negli ospedali spoke: Vergato, Loiano, Porretta."),
-            _doc("MCA", "Maria Chiara Ansaloni", PALETTE[2], MCA_RULES, MCA_EX),
-            _doc("AC", "Andrea Cenni", PALETTE[3], CENNI_RULES, CENNI_EX),
-            _doc("LA", "Laila Attanasio", PALETTE[4]),
+            _doc("LB", "Lorenzo Baldini", DOC_COLORS["BALDINI"], {"faRespo": True}, note="Responsabile: fa il RESPO le mattine feriali in cui non serve altrove."),
+            _doc("FV", "Filippa Vitale", DOC_COLORS["VITALE"], note="Può fare turni extra orario (notti e festivi) negli ospedali spoke: Vergato, Loiano, Porretta."),
+            _doc("MCA", "Maria Chiara Ansaloni", DOC_COLORS["ANSALONI"], MCA_RULES, MCA_EX),
+            _doc("AC", "Andrea Cenni", DOC_COLORS["CENNI"], CENNI_RULES, CENNI_EX),
+            _doc("LA", "Laila Attanasio", DOC_COLORS["ATTANASIO"]),
         ],
         "assignments": {},      # "AAAA-MM-GG": {"R1": "LB", "N1": "~C8", "_locked": [...], "_note": "", "_att": {"AC": "Ambulatorio"}}
         "history": {},
@@ -180,6 +184,13 @@ def migrate(d):
         if d["settings"].get("reportoContinuity", 0) == 0:
             d["settings"]["reportoContinuity"] = 1.0
         d["version"] = 3
+    if d.get("version", 1) < 4:
+        # colori nuovi, più distinguibili: solo per chi ha ancora un colore predefinito (quelli scelti a mano restano)
+        for doc in d["doctors"]:
+            sur = (doc.get("name") or "").strip().split()[-1].upper() if doc.get("name") else ""
+            if (doc.get("color") or "").lower() in OLD_PALETTE + [""]:
+                doc["color"] = DOC_COLORS.get(sur) or PALETTE[d["doctors"].index(doc) % len(PALETTE)]
+        d["version"] = 4
     return d
 
 
