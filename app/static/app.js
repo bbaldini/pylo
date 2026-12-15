@@ -486,11 +486,11 @@ async function pickForDoctor(anchor, ds, docId) {
 
 // ------------------------------------------------------------------ MEDICI
 const STAT_SHOW = ["MEDIA", "ORE", "NFER", "NPF", "FEST", "SG", "PP", "P", "R1", "R2", "RESPO", "ATT", "INPIU", "EST", "ALP", "SAB", "RIP", "ASS", "TOT"];
-const STAT_COLOR = { NFER: "#3d7cc9", NPF: "#1d4f8c", FEST: "#d4a72c", PP: "#c0672a", P: "#e08a3c", R1: "#00a363", R2: "#7fcfa6", RESPO: "#8aa0c8" };
+const STAT_COLOR = { NFER: "#3d7cc9", NPF: "#1d4f8c", FEST: "#d4a72c", PP: "#c0672a", P: "#e08a3c", R1: "#00a363", R2: "#7fcfa6", RESPO: "#8aa0c8", ESTN: "#b0418f" };
 const S_LABEL = k => ({ NFER: "Notti feriali", NPF: "Notti festive e prefestive", FEST: "Festivi giorno", SG: "Super festivi", PP: "Pomeriggi prefestivi", P: "Pomeriggi feriali",
   R1: "Settore 1", R2: "Settore 2", RESPO: "RESPO", SAB: "Sabati lavorati", RIP: "Giorni a casa per riposo", ASS: "Giorni di assenza", TOT: "Turni totali",
   ORE: "Ore lavorate", MEDIA: "Media ore/settimana", ATT: "Attività (6 h)", INPIU: "Giorni «in più»", EXTRA: "Turni in altri ospedali",
-  EST: "Ore esterne istituzionali", ALP: "Turni Similalp" }[k] || k);
+  EST: "Ore esterne istituzionali", ESTN: "Turni esterni istituzionali", ALP: "Turni Similalp" }[k] || k);
 const lowH = (k, v) => k === "MEDIA" && v && v < (S.settings.minWeeklyHours || 38);
 const ROT_CATS = [["FEST", "Festivi giorno"], ["NPF", "Notti festive e prefestive"], ["NFER", "Notti feriali"], ["PP", "Pomeriggi prefestivi"], ["SG", "Super festivi (Natale, Capodanno, Pasqua)"]];
 
@@ -568,7 +568,7 @@ async function renderMedici(view) {
 }
 
 function chartYear(months) {
-  const keys = ["R1", "R2", "RESPO", "P", "PP", "FEST", "NFER", "NPF"];
+  const keys = ["R1", "R2", "RESPO", "P", "PP", "FEST", "NFER", "NPF", "ESTN"];   // ESTN: turni in altri ospedali istituzionali (non Similalp)
   const W = 900, Hh = 230, padL = 34, padB = 26, bw = 44;
   const max = Math.max(4, ...months.map(c => keys.reduce((a, k) => a + (c[k] || 0), 0)));
   const sc = v => (v / max) * (Hh - padB - 16);

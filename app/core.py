@@ -1068,12 +1068,12 @@ def free_doctors(data, d, amap=None, R=None):
 
 # ---------------------------------------------------------------- statistiche
 
-STAT_KEYS = ["ORE", "MEDIA", "NFER", "NPF", "FEST", "SG", "PP", "P", "R1", "R2", "RESPO", "ATT", "INPIU", "EXTRA", "EST", "ALP", "SAB", "RIP", "ASS", "TOT"]
+STAT_KEYS = ["ORE", "MEDIA", "NFER", "NPF", "FEST", "SG", "PP", "P", "R1", "R2", "RESPO", "ATT", "INPIU", "EXTRA", "EST", "ESTN", "ALP", "SAB", "RIP", "ASS", "TOT"]
 STAT_LABEL = {"NFER": "Notti feriali", "NPF": "Notti festive e prefestive", "FEST": "Festivi giorno", "SG": "Super festivi",
               "PP": "Pomeriggi prefestivi", "P": "Pomeriggi feriali", "R1": "Settore 1", "R2": "Settore 2", "RESPO": "RESPO",
               "SAB": "Sabati lavorati", "RIP": "Giorni a casa per riposo", "ASS": "Giorni di assenza", "TOT": "Turni totali",
               "ORE": "Ore lavorate", "MEDIA": "Media ore/settimana", "ATT": "Attività (ambulatorio, altro)", "INPIU": "Giorni «in più»",
-              "EXTRA": "Turni in altri ospedali", "EST": "Ore esterne istituzionali", "ALP": "Turni Similalp"}
+              "EXTRA": "Turni in altri ospedali", "EST": "Ore esterne istituzionali", "ESTN": "Turni esterni istituzionali", "ALP": "Turni Similalp"}
 
 
 def merged_map(data):
@@ -1124,6 +1124,7 @@ def stats(data, year):
                 place = (e.get("place") or "altro ospedale").strip()
                 if extra_kind(e) == "ist":                    # orario di servizio: entra nelle ore e nella media
                     cell["EST"] += extra_hours(e)
+                    cell["ESTN"] += 1
                     cell["ORE"] += extra_hours(e)
                     key = "Esterna " + place
                 else:                                          # Similalp: solo traccia, fuori dall'orario di servizio
