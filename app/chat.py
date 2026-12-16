@@ -2,6 +2,7 @@
 import base64
 import datetime as dt
 import json
+import os
 import re
 import urllib.error
 import urllib.request
@@ -349,6 +350,8 @@ class Chat:
             meta = s.attachment(a["id"])
             if not meta:
                 raise ValueError("Allegato non trovato")
+            if not os.path.exists(meta["path"]):
+                raise ValueError("Il file originale è stato tolto dopo 30 giorni (resta solo il testo): chiedi di allegarlo di nuovo")
             with open(meta["path"], "rb") as f:
                 raw = f.read()
             rep = s.import_history(meta["name"], raw, a.get("destinazione", "storico"))

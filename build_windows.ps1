@@ -14,7 +14,7 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) { py -3 -m venv .venv }
 $dist = Join-Path $base "dist"
 & .venv\Scripts\pyinstaller.exe --noconfirm --clean --onefile --windowed --name Pylo `
     --icon (Join-Path $build "src\static\icon.ico") --paths "src" --add-data "src\static;static" --add-data "src\hub\static;hub\static" `
-    --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io --hidden-import ollama_setup --hidden-import mobile --hidden-import hub.hub --hidden-import hub.pdf `
+    --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io --hidden-import ollama_setup --hidden-import mobile --hidden-import hub.hub --hidden-import hub.pdf --hidden-import hub.archivio --hidden-import archivio_sync `
     --collect-submodules anthropic --collect-submodules webview `
     --distpath $dist --workpath (Join-Path $build "work") --specpath $build "src\main.py"
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller non è riuscito (codice $LASTEXITCODE)" }

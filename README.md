@@ -77,6 +77,20 @@ Per portare i turni da un computer all'altro (per esempio dal PC all'iMac): *Imp
 *Ripristina un backup* sul secondo. Gli Excel esportati vanno in `Documenti/Turni Medicina D` (stesso formato del foglio
 del reparto: un foglio per mese più il RULLO).
 
+### Archivio condiviso (stessi dati su tutti i computer)
+
+Con Pylo Hub su un server (*Impostazioni → Pylo Mobile → Server*), *Impostazioni → ☁️ Archivio condiviso → Collega questo
+computer* mette l'archivio sul server: ogni computer collegato vede e modifica gli stessi medici, turni, storico, griglie,
+assenze e desiderata.
+- Il primo computer carica i suoi dati; gli altri scelgono «Usa i dati del server» (la loro copia vecchia resta nella cartella dei dati).
+- Le modifiche fatte su due computer si uniscono da sole (giorno per giorno, medico per medico); se due computer cambiano
+  la stessa cosa vince il primo che ha salvato, e l'altro trova la sua versione in una copia `turni.json.prima-di-unire-*`.
+- Senza rete Pylo funziona sulla copia locale e manda le modifiche appena può.
+- Restano su ogni computer: conversazione con Pylo, allegati, «Annulla», chiave API, impostazioni di Ollama.
+- Sul server l'archivio è un solo JSON compresso (`archivio.json.gz`, pochi KB l'anno), con copie in `archivio-copie/`:
+  ogni ora per 2 giorni, ogni giorno per 90 giorni, poi una al mese. Gli Excel importati non vengono conservati
+  (si tengono solo i turni letti); gli allegati della chat perdono il file originale dopo 30 giorni (resta il testo).
+
 ## Pylo Mobile (web app per i telefoni) — prova in rete locale
 
 Ogni medico ha sul telefono i propri turni (anche in PDF e nel calendario del telefono), il calendario del team, gli annunci

@@ -282,6 +282,7 @@ class Store:
     def __init__(self, path):
         self.path = path
         self.lock = threading.RLock()
+        self.on_save = None             # archivio condiviso: avvisato a ogni salvataggio
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.data = self._load()
 
@@ -294,12 +295,14 @@ class Store:
                 os.replace(self.path, self.path + ".rotto-" + dt.datetime.now().strftime("%Y%m%d%H%M%S"))
         return default_data()
 
-    def save(self):
+    def save(self, quiet=False):
         with self.lock:
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.data, f, ensure_ascii=False, indent=1)
+                json.dump(self.data, f, ensure_ascii=False, separators=(",", ":"))
             os.replace(tmp, self.path)
+        if self.on_save and not quiet:
+            self.on_save()
 
     def snapshot(self, label):
         with self.lock:

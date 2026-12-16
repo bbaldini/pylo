@@ -524,6 +524,24 @@ class Service:
             self.store.save()
         return meta, raw, text
 
+    def prune_attachments(self, days=30):
+        """Gli allegati della chat: dopo 30 giorni resta solo il testo estratto (.txt), il file originale si butta."""
+        cut = (dt.datetime.now() - dt.timedelta(days=days)).isoformat(timespec="minutes")
+        n = 0
+        with self.store.lock:
+            for a in self.data.get("attachments", []):
+                if a.get("at", "") < cut and a.get("path") and not a.get("pruned"):
+                    try:
+                        if os.path.exists(a["path"]):
+                            os.remove(a["path"])
+                    except OSError:
+                        continue
+                    a["pruned"] = True
+                    n += 1
+            if n:
+                self.store.save(quiet=True)
+        return n
+
     def attachment(self, aid):
         return next((a for a in self.data["attachments"] if a["id"] == aid), None)
 

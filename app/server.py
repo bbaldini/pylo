@@ -15,9 +15,11 @@ import core
 import excel_io
 import ollama_setup
 from chat import Chat
+from archivio_sync import ArchiveSync
 from mobile import Mobile
 from service import Service
 
+VERSION = "1.3.9"          # da tenere uguale al tag della release (vX.Y.Z)
 BROWSER_MODE = False
 LAST_PING = 0.0
 QUIT = threading.Event()
@@ -85,6 +87,8 @@ class App:
         self.chat = Chat(self.svc)
         self.chat_lock = threading.Lock()
         self.mobile = Mobile(self.svc)
+        self.archive = ArchiveSync(self.svc, self.mobile)
+        self.svc.prune_attachments()
         st = self.svc.data["settings"]
         if ollama_setup.wanted(st) and st.get("ollamaAuto", True) and not os.environ.get("PYLO_NO_OLLAMA"):
             ollama_setup.ensure(st)          # installa/avvia Ollama e scarica il modello, in sottofondo
@@ -96,9 +100,14 @@ class App:
                 global LAST_PING
                 import time
                 LAST_PING = time.time()
-                return {"ok": True, "browser": BROWSER_MODE}
+                return {"ok": True, "browser": BROWSER_MODE, "dataRev": self.archive.changes}
             if path == "/api/state":
-                return {**s.public_state(), "browserMode": BROWSER_MODE, "mobile": self.mobile.status()}
+                return {**s.public_state(), "browserMode": BROWSER_MODE, "version": VERSION, "mobile": self.mobile.status(),
+                        "archive": self.archive.status(), "dataRev": self.archive.changes}
+            if path == "/api/archive":
+                return self.archive.status()
+            if path == "/api/archive/info":
+                return self.archive.info()
             if path == "/api/holidays":
                 return s.holidays(q.get("year", dt.date.today().year))
             if path == "/api/validate":
@@ -202,7 +211,11 @@ class App:
             if path == "/api/chat/reset":
                 self.chat.reset(); return {"ok": True}
             if path == "/api/mobile/settings":
-                self.mobile.set(b); return self.mobile.status()
+                self.mobile.set(b); self.archive.kick(); return self.mobile.status()
+            if path == "/api/archive/connect":
+                return self.archive.connect(b.get("mode"))
+            if path == "/api/archive/sync":
+                self.archive.sync(); return self.archive.status()
             if path == "/api/mobile/invite":
                 return self.mobile.invite(b["doc"])
             if path == "/api/mobile/revoke":

@@ -11,6 +11,7 @@ I telefoni entrano con un codice monouso generato da Pylo desktop; il codice div
 """
 import argparse
 import datetime as dt
+import gzip
 import hashlib
 import hmac
 import json
@@ -22,12 +23,14 @@ import sys
 import threading
 import time
 import uuid
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 try:
-    from . import pdf
+    from . import archivio, pdf
 except ImportError:              # avviato come script
+    import archivio  # type: ignore
     import pdf  # type: ignore
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -62,6 +65,7 @@ class Hub:
         self.lock = threading.RLock()
         self.fails = {}
         self.st = self._load()
+        self.archive = archivio.Archive(data_dir)       # l'archivio completo di Pylo, condiviso tra i computer
 
     # ------------------------------------------------------------ archivio
     def _load(self):
@@ -426,9 +430,25 @@ def make_handler(hub):
 
         def _body(self):
             n = int(self.headers.get("Content-Length") or 0)
-            if n > 2_000_000:
+            if n > 8_000_000:
                 raise ValueError("Richiesta troppo grande")
-            return json.loads(self.rfile.read(n) or b"{}")
+            raw = self.rfile.read(n) or b"{}"
+            if (self.headers.get("Content-Encoding") or "").lower() == "gzip":
+                d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                raw = d.decompress(raw, 80_000_000)
+                if d.unconsumed_tail:
+                    raise ValueError("Richiesta troppo grande")
+            return json.loads(raw)
+
+        def _archive_get(self, q):
+            meta, blob = hub.archive.raw()
+            if not blob or q.get("rev") == str(meta["rev"]):
+                return self._send(200, {**meta, "same": bool(blob)})
+            head = json.dumps({k: v for k, v in meta.items()}, ensure_ascii=False)[:-1].encode("utf-8") + b',"data":'
+            body = head + gzip.decompress(blob) + b"}"
+            if "gzip" in (self.headers.get("Accept-Encoding") or ""):
+                return self._send(200, gzip.compress(body, 6), extra={"Content-Encoding": "gzip"})
+            return self._send(200, body)
 
         def _admin(self):
             k = self.headers.get("X-Pylo-Admin") or ""
@@ -469,6 +489,14 @@ def make_handler(hub):
                     return self._send(200, data, "text/calendar; charset=utf-8") if data else self._send(404, b"", "text/plain")
                 if u.path == "/hub/api/ping":
                     return self._send(200, {"ok": True})
+                if u.path.startswith("/hub/api/archive"):
+                    if not self._admin():
+                        return self._send(403, {"error": "chiave non valida"})
+                    if u.path == "/hub/api/archive/info":
+                        return self._send(200, hub.archive.info())
+                    if u.path == "/hub/api/archive":
+                        return self._archive_get(q)
+                    return self._send(404, {"error": "non trovato"})
                 k = q.get("k", "")
                 if k and TOKEN_RE.fullmatch(k) and hub.auth(k):
                     # iPhone: l'app sulla schermata Home non vede i dati di Safari. La chiave del telefono va
@@ -512,6 +540,11 @@ def make_handler(hub):
                         return self._send(200, {"code": hub.invite(b["doc"])})
                     if u.path == "/hub/api/revoke":
                         hub.revoke(b["doc"]); return self._send(200, {"ok": True})
+                    if u.path == "/hub/api/archive":
+                        try:
+                            return self._send(200, hub.archive.save(b.get("data"), b.get("base"), b.get("by"), bool(b.get("force"))))
+                        except archivio.Conflict as e:
+                            return self._send(409, {"error": str(e), "rev": e.rev})
                     return self._send(404, {"error": "non trovato"})
                 if u.path == "/m/api/login":
                     return self._send(200, {"token": hub.login(b.get("surname"), b.get("password"), self._ip())})

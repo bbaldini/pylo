@@ -97,7 +97,7 @@ async function load() {
   for (const k of Object.keys(STATS)) delete STATS[k];
   for (const k of Object.keys(HOL)) delete HOL[k];
   $("#des-n").textContent = S.desiderata.filter(w => w.to >= iso(now)).length || "";
-  $("#side-foot").textContent = `${S.doctors.filter(d => d.active).length} medici · dati salvati sul PC`;
+  $("#side-foot").textContent = `${S.doctors.filter(d => d.active).length} medici · ${S.archive && S.archive.enabled ? "archivio condiviso" : "dati salvati sul PC"} · Pylo v${S.version || "?"}`;
 }
 async function hol(year) { if (!HOL[year]) HOL[year] = await api.get("/api/holidays?year=" + year); return HOL[year]; }
 async function stats(year) { if (!STATS[year]) STATS[year] = await api.get("/api/stats?year=" + year); return STATS[year]; }
@@ -968,6 +968,7 @@ async function renderImpostazioni(view) {
     await busy("Ripristino…", async () => api.post("/api/backup/import", { b64: await fileB64(f) })); toast("Backup ripristinato"); refresh();
   } });
   view.replaceChildren(
+    archiveCard(),
     mobileCard(),
     aiCard(st, key, model),
     activitiesCard(st),
@@ -986,7 +987,7 @@ async function renderImpostazioni(view) {
       h("div", { class: "row", style: { marginTop: "8px" } }, h("label", { class: "field", style: { flex: 1 } }, "Nome del reparto (sugli Excel)", ward), h("button", { class: "btn", onclick: async () => { await api.post("/api/settings", { wardName: ward.value.trim() }); toast("Salvato"); refresh(); } }, "Salva")),
     ),
     h("div", { class: "card" }, h("h2", {}, "💾 Dati e backup"),
-      h("p", { class: "muted" }, "Tutto è salvato su questo computer, in: ", h("code", {}, S.dataDir)),
+      h("p", { class: "muted" }, (S.archive && S.archive.enabled ? "Copia locale dell'archivio condiviso, in: " : "Tutto è salvato su questo computer, in: "), h("code", {}, S.dataDir)),
       h("div", { class: "row" },
         h("button", { class: "btn", onclick: async () => { const r = await api.post("/api/backup/export"); toast("Backup salvato in: " + r.path); } }, "⬇️ Salva un backup"),
         h("button", { class: "btn", onclick: () => restore.click() }, "⬆️ Ripristina un backup"), restore,
@@ -1086,6 +1087,52 @@ async function openProspetto() {
   const r = await busy("Applico i cambi…", () => api.post("/api/prospetto/apply", { decisions: dec }));
   toast(`Fatto: ${r.applied} richieste sistemate. I telefoni si aggiornano tra pochi secondi.`);
   refresh();
+}
+
+// ------------------------------------------------------------------ ARCHIVIO CONDIVISO (sul Hub)
+function archiveCard() {
+  const A = S.archive || {};
+  const card = h("div", { class: "card" }, h("h2", {}, "☁️ Archivio condiviso"),
+    h("p", {}, "Medici, turni, storico, griglie, assenze e desiderata stanno su Pylo Hub (il server) e ogni computer con Pylo vede gli stessi dati. ",
+      h("span", { class: "muted small" }, "Restano solo su questo computer: la conversazione con Pylo, gli allegati, «Annulla», la chiave API e le impostazioni di Ollama.")));
+  if (!A.hubConfigured) {
+    card.append(h("p", { class: "muted" }, "Serve prima il server: in «📱 Pylo Mobile» → «Server per usarlo fuori casa» scrivi indirizzo e chiave di Pylo Hub."));
+    return card;
+  }
+  if (A.enabled) {
+    card.append(
+      h("p", {}, h("span", { class: "pill" + (A.error ? " err" : A.pending ? " warn" : "") },
+        A.error ? A.error : A.pending ? "Modifiche da mandare al server…" : "Sincronizzato"), " ",
+        h("span", { class: "muted small" }, `versione ${A.rev}` + (A.lastSync ? " · ultimo controllo " + A.lastSync.replace("T", " alle ") : ""))),
+      A.notice ? h("p", {}, h("span", { class: "pill warn" }, A.notice)) : null,
+      h("div", { class: "row" },
+        h("button", { class: "btn", onclick: async () => { try { await busy("Sincronizzo…", () => api.post("/api/archive/sync")); toast("Sincronizzato"); } finally { refresh(); } } }, "⟳ Sincronizza ora"),
+        h("button", { class: "btn", onclick: async () => {
+          if (!(await confirmBox("Staccare questo computer?", "Da qui in poi i dati restano solo su questo computer; quelli sul server non vengono toccati.", "Stacca"))) return;
+          await api.post("/api/archive/connect", { mode: "off" }); refresh();
+        } }, "Stacca questo computer")));
+    return card;
+  }
+  card.append(h("div", { class: "row" }, h("button", { class: "btn primary", onclick: connectArchive }, "Collega questo computer all'archivio condiviso")));
+  return card;
+}
+async function connectArchive() {
+  const I = await busy("Guardo cosa c'è sul server…", () => api.get("/api/archive/info"));
+  const when = I.savedAt ? I.savedAt.replace("T", " alle ") : "";
+  if (!I.rev) {
+    if (!(await confirmBox("Il server è vuoto", "Carico sul server i dati di questo computer: da lì li vedranno tutti gli altri computer collegati.", "Carica i miei dati"))) return;
+    await busy("Carico…", () => api.post("/api/archive/connect", { mode: "local" }));
+    toast("Archivio condiviso attivo"); return refresh();
+  }
+  const mode = await modal("Sul server c'è già un archivio", h("div", {},
+    h("p", {}, `Salvato da ${I.by || "un altro computer"} il ${when} (versione ${I.rev}).`),
+    h("p", {}, h("b", {}, "Usa i dati del server"), " (di solito è la scelta giusta): i dati di questo computer vengono sostituiti; prima ne faccio una copia nella cartella dei dati."),
+    h("p", {}, h("b", {}, "Metti sul server i dati di questo computer"), ": sostituisce l'archivio del server (le sue versioni precedenti restano nelle copie di sicurezza sul server).")),
+    [{ label: "Annulla", value: null }, { label: "Metti i miei sul server", value: "local", cls: "danger" }, { label: "Usa i dati del server", value: "server", cls: "primary" }]);
+  if (!mode) return;
+  if (mode === "local" && !(await confirmBox("Sostituire l'archivio del server?", "Gli altri computer collegati riceveranno i dati di questo computer.", "Sostituisci", "danger"))) return;
+  await busy("Un attimo…", () => api.post("/api/archive/connect", { mode }));
+  toast("Archivio condiviso attivo"); refresh();
 }
 
 function mobileCard() {
@@ -1346,8 +1393,17 @@ async function startTour() {
 // ------------------------------------------------------------------ avvio
 document.addEventListener("keydown", e => { if (e.key === "F1") { e.preventDefault(); openGuide(); } });
 $("#help-btn").onclick = () => openGuide();
-setInterval(() => fetch("/api/ping").catch(() => {}), 15000);
-fetch("/api/ping").catch(() => {});
+// archivio condiviso: se un altro computer ha cambiato i dati, la pagina si ricarica (non mentre è aperta una finestra)
+const ping = async () => {
+  try {
+    const r = await (await fetch("/api/ping")).json();
+    if (S && r.dataRev !== undefined && S.dataRev !== undefined && r.dataRev !== S.dataRev && !$("#modal-root").children.length) {
+      await refresh(); toast("Turni aggiornati da un altro computer");
+    }
+  } catch (e) { /* niente */ }
+};
+setInterval(ping, 5000);
+ping();
 (async () => {
   await load();
   if (S.browserMode) $("#side-foot").after(h("button", { class: "btn", style: { margin: "6px" }, onclick: async () => {
