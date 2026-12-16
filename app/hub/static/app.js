@@ -61,7 +61,9 @@ const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform 
 // iPhone: l'app sulla schermata Home ha una memoria separata da Safari. La chiave arriva nell'indirizzo (?k=…):
 // la uso solo se questo telefono non ne ha già una (e non è una chiave già scollegata).
 const URL_K = new URLSearchParams(location.search).get("k");
-if (!TOKEN && URL_K && URL_K !== store.get("pylo.badk", null)) { TOKEN = URL_K; store.set("pylo.token", TOKEN); }
+// (se il server non la riconosce compare la schermata del codice, senza giri a vuoto; niente lista nera: un intoppo
+// passeggero del server non deve costringere a cancellare e rifare l'icona)
+if (!TOKEN && URL_K) { TOKEN = URL_K; store.set("pylo.token", TOKEN); }
 function keyInUrl() {
   // solo su iPhone/iPad, in Safari: con la chiave nell'indirizzo «Aggiungi alla schermata Home» crea un'icona già collegata.
   // Mai sui computer (la cronologia di un PC condiviso la conserverebbe) e mai per chi entra con la password.
@@ -96,7 +98,6 @@ async function load(quiet) {
   render();
 }
 function logout() {
-  if (URL_K && URL_K === TOKEN) store.set("pylo.badk", URL_K);
   TOKEN = null; ME = null; store.del("pylo.token"); store.del("pylo.cache"); store.del("pylo.via");
   try { sessionStorage.removeItem("pylo.token"); } catch (e) { /* niente */ }
   if (URL_K) history.replaceState(null, "", "/");

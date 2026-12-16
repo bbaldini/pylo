@@ -233,9 +233,9 @@ class Hub:
         if not tok:
             return None
         v = self.st["tokens"].get(_hash(tok))
-        if v and v["doc"] in self.st["doctors"]:
-            return v["doc"]
-        return None
+        # la chiave resta valida anche se il medico manca per un momento dall'elenco (per esempio un Pylo desktop
+        # con dati diversi): così il telefono non va ricollegato. Solo «Scollega» o «Esci» la annullano.
+        return v["doc"] if v else None
 
     def is_resp(self, doc):
         return bool(self.st["doctors"].get(doc, {}).get("responsabile"))
@@ -476,7 +476,11 @@ def make_handler(hub):
             try:
                 if u.path == "/m/api/me":
                     doc = self._who()
-                    return self._send(200, hub.me(doc)) if doc else self._send(401, {"error": "Collega di nuovo il telefono"})
+                    if not doc:
+                        return self._send(401, {"error": "Collega di nuovo il telefono"})
+                    if doc not in hub.st["doctors"]:
+                        return self._send(403, {"error": "Il tuo nome non è tra i medici dei turni in questo momento: riprova più tardi o chiedi al responsabile", "inactive": True})
+                    return self._send(200, hub.me(doc))
                 if u.path == "/m/pdf":
                     doc = self._who(q)
                     if not doc:
