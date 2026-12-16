@@ -19,8 +19,9 @@ from archivio_sync import ArchiveSync
 from mobile import Mobile
 from service import Service
 
-VERSION = "1.3.9"          # da tenere uguale al tag della release (vX.Y.Z)
+VERSION = "1.4.0"          # da tenere uguale al tag della release (vX.Y.Z)
 BROWSER_MODE = False
+WEB = None                 # Pylo nel browser sul server (NAS): web.Web, con accesso e sessioni
 LAST_PING = 0.0
 QUIT = threading.Event()
 HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
@@ -90,11 +91,15 @@ class App:
         self.archive = ArchiveSync(self.svc, self.mobile)
         self.svc.prune_attachments()
         st = self.svc.data["settings"]
-        if ollama_setup.wanted(st) and st.get("ollamaAuto", True) and not os.environ.get("PYLO_NO_OLLAMA"):
+        if WEB:
+            WEB.setup(self)
+        elif ollama_setup.wanted(st) and st.get("ollamaAuto", True) and not os.environ.get("PYLO_NO_OLLAMA"):
             ollama_setup.ensure(st)          # installa/avvia Ollama e scarica il modello, in sottofondo
 
     def route(self, method, path, q, body):
         s = self.svc
+        if WEB:
+            WEB.check(method, path, body)           # cose che dal browser non si fanno (chat, chiudere, cartelle…)
         if method == "GET":
             if path == "/api/ping":
                 global LAST_PING
@@ -103,6 +108,7 @@ class App:
                 return {"ok": True, "browser": BROWSER_MODE, "dataRev": self.archive.changes}
             if path == "/api/state":
                 return {**s.public_state(), "browserMode": BROWSER_MODE, "version": VERSION, "mobile": self.mobile.status(),
+                        "web": WEB.info() if WEB else None,
                         "archive": self.archive.status(), "dataRev": self.archive.changes}
             if path == "/api/archive":
                 return self.archive.status()
@@ -190,6 +196,8 @@ class App:
                 except PermissionError:
                     p = os.path.join(documents_dir(), f"Turni Medicina D {year} ({dt.datetime.now():%H%M%S}).xlsx")
                     excel_io.export_year(s.data, year, p)
+                if WEB:
+                    return WEB.download(p)
                 if b.get("open"):
                     open_file(p)
                 else:
@@ -199,6 +207,8 @@ class App:
                 p = os.path.join(documents_dir(), f"Backup turni {dt.datetime.now():%Y-%m-%d %H%M}.json")
                 with open(p, "w", encoding="utf-8") as f:
                     json.dump(s.backup_json(), f, ensure_ascii=False, indent=1)
+                if WEB:
+                    return WEB.download(p)
                 reveal(p)
                 return {"path": p}
             if path == "/api/backup/import":
@@ -246,18 +256,34 @@ def make_handler(app):
         def log_message(self, *a):
             pass
 
-        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
             if isinstance(body, (dict, list)) or body is None:
                 body = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if WEB:
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Frame-Options", "DENY")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
+        def _path(self):
+            """Sul server Pylo sta sotto /pylo/ (lo stesso indirizzo del Hub): tolgo il prefisso."""
+            u = urlparse(self.path)
+            p = u.path
+            if WEB and (p == WEB.prefix or p.startswith(WEB.prefix + "/")):
+                p = p[len(WEB.prefix):] or "/"
+            return u, p
+
         def _allowed(self, method):
             """Solo la nostra pagina: niente richieste da altri siti o da nomi diversi da 127.0.0.1."""
+            if WEB:
+                return WEB.allowed(method, self.headers)
             host = (self.headers.get("Host") or "").split(":")[0]
             if host not in ("127.0.0.1", "localhost"):
                 return False
@@ -267,18 +293,26 @@ def make_handler(app):
             return method == "GET" or self.headers.get("X-Turni") == "1"
 
         def _api(self, method):
-            u = urlparse(self.path)
+            u, path = self._path()
             if not self._allowed(method):
                 return self._send(403, {"error": "richiesta non ammessa"})
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             body = {}
             if method == "POST":
                 n = int(self.headers.get("Content-Length") or 0)
+                if WEB and n > 40_000_000:
+                    return self._send(413, {"error": "File troppo grande"})
                 body = json.loads(self.rfile.read(n) or b"{}")
             try:
-                self._send(200, app.route(method, u.path, q, body))
+                if WEB:
+                    res = WEB.gate(self, method, path, body)      # accesso: login, uscita, sessione
+                    if res is not None:
+                        return
+                self._send(200, app.route(method, path, q, body))
+            except PermissionError as e:
+                self._send(403, {"error": str(e)})
             except KeyError as e:
-                if u.path.startswith("/api/") and str(e).strip("'") == u.path:
+                if path.startswith("/api/") and str(e).strip("'") == path:
                     self._send(404, {"error": "non trovato"})
                 else:
                     traceback.print_exc()
@@ -290,10 +324,12 @@ def make_handler(app):
                 self._send(500, {"error": f"Errore interno: {e}"})
 
         def do_GET(self):
-            u = urlparse(self.path)
-            if u.path.startswith("/api/"):
+            u, path = self._path()
+            if WEB and u.path == WEB.prefix:
+                return self._send(302, b"", "text/plain", {"Location": WEB.prefix + "/"})
+            if path.startswith("/api/"):
                 return self._api("GET")
-            rel = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
+            rel = "index.html" if path in ("/", "") else path.lstrip("/")
             p = os.path.normpath(os.path.join(STATIC, rel))
             if not p.startswith(os.path.normpath(STATIC)) or not os.path.isfile(p):
                 return self._send(404, b"not found", "text/plain")
@@ -309,11 +345,11 @@ def make_handler(app):
     return H
 
 
-def serve(port=0):
+def serve(port=0, host="127.0.0.1"):
     mimetypes.add_type("application/javascript", ".js")
     mimetypes.add_type("image/svg+xml", ".svg")
     app = App()
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
+    httpd = ThreadingHTTPServer((host, port), make_handler(app))
     httpd.daemon_threads = True
     return httpd
 
