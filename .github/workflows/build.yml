@@ -14,6 +14,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Indirizzo di Pylo Hub (dalla variabile PYLO_HUB_URL del repository, fuori dal codice)
+        shell: bash
+        env:
+          PYLO_HUB_URL: ${{ vars.PYLO_HUB_URL }}
+        run: printf '%s' "$PYLO_HUB_URL" > app/static/hub-url.txt
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -34,6 +39,11 @@ jobs:
     runs-on: ubuntu-22.04        # glibc vecchia: funziona anche sulle distribuzioni meno recenti
     steps:
       - uses: actions/checkout@v4
+      - name: Indirizzo di Pylo Hub (dalla variabile PYLO_HUB_URL del repository, fuori dal codice)
+        shell: bash
+        env:
+          PYLO_HUB_URL: ${{ vars.PYLO_HUB_URL }}
+        run: printf '%s' "$PYLO_HUB_URL" > app/static/hub-url.txt
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -68,6 +78,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+      - name: Indirizzo di Pylo Hub (dalla variabile PYLO_HUB_URL del repository, fuori dal codice)
+        shell: bash
+        env:
+          PYLO_HUB_URL: ${{ vars.PYLO_HUB_URL }}
+        run: printf '%s' "$PYLO_HUB_URL" > app/static/hub-url.txt
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

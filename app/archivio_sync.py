@@ -22,7 +22,7 @@ import urllib.request
 import core
 
 LOCAL_TOP = {"undo", "chat", "attachments", "mobileOutbox"}
-LOCAL_SETTINGS = {"apiKey", "model", "engine", "ollamaModel", "ollamaUrl", "ollamaAuto", "guideSeen", "archive", "mobile"}
+LOCAL_SETTINGS = {"apiKey", "model", "engine", "ollamaModel", "ollamaUrl", "ollamaAuto", "guideSeen", "archive", "mobile", "hubSetup"}
 SHARED_MOBILE = ("months", "responsabile")      # i mesi pubblicati e il responsabile valgono per tutti
 MISSING = object()
 DATA_VERSION = core.default_data()["version"]
@@ -217,6 +217,7 @@ class ArchiveSync:
                 raise ValueError("Scelta non valida")
             with self.svc.store.lock:
                 self.cfg["enabled"] = True
+                self.data["settings"]["hubSetup"] = "fatto"      # primo collegamento finito: i telefoni possono partire
                 self.svc.store.save(quiet=True)
             self.error, self.notice = None, None
             self.last_sync = dt.datetime.now().isoformat(timespec="seconds")

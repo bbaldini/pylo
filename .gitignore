@@ -8,3 +8,4 @@ build/
 *.xlsx
 *.xls
 turni.json*
+app/static/hub-url.txt

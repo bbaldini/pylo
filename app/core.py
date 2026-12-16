@@ -284,6 +284,7 @@ class Store:
         self.lock = threading.RLock()
         self.on_save = None             # archivio condiviso: avvisato a ogni salvataggio
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.fresh = not os.path.exists(path)     # primo avvio su questo computer (nessun dato salvato)
         self.data = self._load()
 
     def _load(self):

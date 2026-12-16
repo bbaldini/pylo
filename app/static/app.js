@@ -1135,6 +1135,38 @@ async function connectArchive() {
   toast("Archivio condiviso attivo"); refresh();
 }
 
+// primo avvio su un computer nuovo: collegamento a Pylo Hub con la sola chiave, poi i dati del server
+async function hubSetup() {
+  const M = S.mobile || {};
+  if (M.hubSetup !== "da-fare" || !M.builtinHub) return;
+  let err = "";
+  for (;;) {
+    const inp = h("input", { type: "password", autocomplete: "off", style: { width: "100%" } });
+    const v = await modal("Collega Pylo a Pylo Hub", h("div", {},
+      h("p", {}, "Su questo computer Pylo non ha ancora i dati. Scrivi la chiave di Pylo Hub (quella del server): scarico turni, medici e storico dal server e i telefoni restano collegati."),
+      h("label", { class: "field" }, "Chiave di Pylo Hub", inp),
+      err ? h("p", {}, h("span", { class: "pill err" }, err)) : null),
+      [{ label: "Usa solo su questo computer", value: "skip" }, { label: "Collega", value: "ok", cls: "primary" }], { icon: "☁️" });
+    if (v === "skip") {
+      if (!(await confirmBox("Usare Pylo senza server?", "I dati resteranno solo su questo computer e i telefoni non vedranno niente di quello che fai qui. Potrai collegarlo più tardi da Impostazioni.", "Sì, solo qui"))) continue;
+      await api.post("/api/hub/setup", { skip: true });
+      return refresh();
+    }
+    if (v !== "ok") return;                      // chiusa: la richiesta torna al prossimo avvio
+    try {
+      const r = await busy("Scarico i dati dal server…", () => api.post("/api/hub/setup", { key: inp.value }));
+      if (r.empty) {
+        await modal("Sul server non c'è ancora l'archivio", h("p", {}, "La chiave è giusta, ma l'archivio dei turni non è ancora stato caricato. Sul computer dove Pylo ha già i dati: Impostazioni → «☁️ Archivio condiviso» → «Collega questo computer». Poi riapri Pylo qui. Intanto da questo computer non mando niente al server."));
+        return refresh();
+      }
+      toast("Collegato: dati scaricati dal server");
+      return refresh();
+    } catch (e) {
+      err = (e && e.message) || String(e);
+    }
+  }
+}
+
 function mobileCard() {
   const M = S.mobile || {};
   const set = async patch => { try { await busy("Un attimo…", () => api.post("/api/mobile/settings", patch)); } finally { refresh(); } };
@@ -1413,6 +1445,7 @@ ping();
   await initPylo();
   if (!location.hash) location.hash = "#/turni";
   await route();
+  await hubSetup();
   const ap = new URLSearchParams(location.hash.split("?")[1] || "").get("apri");
   if (ap === "chat") openChat(); else if (ap === "guida") openGuide();
   else if (!S.settings.guideSeen) setTimeout(() => openGuide(), 500);

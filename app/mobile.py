@@ -15,6 +15,7 @@ import socket
 import threading
 import urllib.error
 import urllib.request
+import sys
 import uuid
 
 import core
@@ -59,6 +60,19 @@ def cfg_of(data):
     return c
 
 
+def builtin_hub():
+    """Indirizzo di Pylo Hub scritto nell'app al momento della compilazione (static/hub-url.txt), oppure PYLO_HUB_URL."""
+    u = os.environ.get("PYLO_HUB_URL", "").strip()
+    if not u:
+        here = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
+        try:
+            with open(os.path.join(here, "static", "hub-url.txt"), encoding="utf-8") as f:
+                u = f.read().strip()
+        except OSError:
+            u = ""
+    return u.rstrip("/") if u.startswith(("http://", "https://")) else ""
+
+
 def lan_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -83,6 +97,11 @@ class Mobile:
         self._loop = None
         with svc.store.lock:
             cfg_of(svc.data)
+            if svc.store.fresh and builtin_hub():
+                # computer nuovo: prima di tutto va collegato a Pylo Hub e va scaricato l'archivio,
+                # altrimenti i dati vuoti di questo computer finirebbero sul server e sui telefoni
+                svc.data["settings"]["hubSetup"] = "da-fare"
+                svc.store.save(quiet=True)
         if self.cfg["enabled"]:
             self.start()
 
@@ -217,6 +236,8 @@ class Mobile:
 
     # ------------------------------------------------------------ sincronizzazione
     def sync(self):
+        if self.cfg["hubUrl"] and self.data["settings"].get("hubSetup") == "da-fare":
+            raise ValueError("prima va scaricato l'archivio condiviso dal server (Impostazioni → Archivio condiviso)")
         with self._sync_lock:
             with self.svc.store.lock:
                 reqs = self.data["requests"]
@@ -526,9 +547,41 @@ class Mobile:
         else:
             self.kick()
 
+    # ------------------------------------------------------------ primo avvio su un computer nuovo
+    def hub_setup(self, archive, key=None, skip=False):
+        """Collega questo computer a Pylo Hub con la chiave, scarica l'archivio e solo dopo accende i telefoni."""
+        st = self.data["settings"]
+        if skip:
+            with self.svc.store.lock:
+                st["hubSetup"] = "no"
+                self.svc.store.save(quiet=True)
+            return {"done": True}
+        url = builtin_hub()
+        if not url:
+            raise ValueError("In questa versione di Pylo non c'è l'indirizzo di Pylo Hub")
+        key = (key or "").strip()
+        if not key:
+            raise ValueError("Scrivi la chiave di Pylo Hub")
+        old = {"hubUrl": self.cfg["hubUrl"], "adminKey": self.cfg["adminKey"]}
+        self.set({"hubUrl": url, "adminKey": key})
+        try:
+            info = archive.info()
+        except ValueError as e:
+            self.set(old)
+            if "chiave" in str(e):
+                raise ValueError("Chiave sbagliata: controlla di averla copiata tutta") from None
+            raise ValueError(f"Non riesco a raggiungere Pylo Hub: {e}") from None
+        if not info.get("rev"):
+            # chiave giusta ma archivio ancora vuoto: non mando niente, i dati restano quelli del server
+            return {"done": False, "empty": True}
+        archive.connect("server")                 # copia di sicurezza locale, poi i dati del server
+        self.set({"enabled": True})               # adesso i telefoni ricevono i dati veri
+        return {"done": True}
+
     def status(self):
         c = self.cfg
         open_n = len(self.open_requests())
         return {"enabled": c["enabled"], "url": self.public_url() if c["enabled"] else "", "error": self.error,
                 "lastSync": self.last_sync, "linked": self.linked, "months": c["months"], "responsabile": c.get("responsabile"),
-                "open": open_n, "pending": self.pending() if c["enabled"] else [], "port": c["port"], "local": not c["hubUrl"], "hubUrl": c["hubUrl"]}
+                "open": open_n, "pending": self.pending() if c["enabled"] else [], "port": c["port"], "local": not c["hubUrl"], "hubUrl": c["hubUrl"],
+                "hubSetup": self.data["settings"].get("hubSetup"), "builtinHub": bool(builtin_hub())}

@@ -212,6 +212,8 @@ class App:
                 self.chat.reset(); return {"ok": True}
             if path == "/api/mobile/settings":
                 self.mobile.set(b); self.archive.kick(); return self.mobile.status()
+            if path == "/api/hub/setup":
+                return self.mobile.hub_setup(self.archive, b.get("key"), bool(b.get("skip")))
             if path == "/api/archive/connect":
                 return self.archive.connect(b.get("mode"))
             if path == "/api/archive/sync":
