@@ -19,7 +19,7 @@ from archivio_sync import ArchiveSync
 from mobile import Mobile
 from service import Service
 
-VERSION = "1.4.0"          # da tenere uguale al tag della release (vX.Y.Z)
+VERSION = "1.4.1"          # da tenere uguale al tag della release (vX.Y.Z)
 BROWSER_MODE = False
 WEB = None                 # Pylo nel browser sul server (NAS): web.Web, con accesso e sessioni
 LAST_PING = 0.0

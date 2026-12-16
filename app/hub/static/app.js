@@ -365,12 +365,24 @@ function monthSheet(month) {
 }
 function closePdf(silent) { const o = $("#pdfview"); if (o) o.remove(); }
 window.addEventListener("popstate", () => closePdf());
+// mesi tra cui si scorre: dal primo che il telefono ha fino al più lontano tra l'ultimo pubblicato e il mese prossimo
+const ymAdd = (ym, n) => { const [y, m] = ym.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+function monthRange(months) {
+  const cur = today().slice(0, 7);
+  const last = [months[months.length - 1], ymAdd(cur, 1)].sort()[1];
+  const out = [];
+  for (let m = [months[0], cur].sort()[0]; m <= last && out.length < 240; m = ymAdd(m, 1)) out.push(m);
+  return out;
+}
+const notYet = ym => { const [y, m] = ym.split("-").map(Number); return h("div", { class: "card empty" }, `I turni di ${MONTHS[m - 1]} ${y} non sono ancora stati pubblicati dal responsabile.`); };
 function renderTurni() {
   const months = ME.months || [];
   if (!months.length) return [h("h1", {}, "I miei turni"), h("div", { class: "card empty" }, "Il responsabile non ha ancora pubblicato i turni.")];
   const cur = today().slice(0, 7);
-  if (!UI.month || !months.includes(UI.month)) UI.month = months.includes(cur) ? cur : months.find(m => m > cur) || months[months.length - 1];
-  const i = months.indexOf(UI.month);
+  const range = monthRange(months);
+  if (!UI.month || !range.includes(UI.month)) UI.month = months.includes(cur) ? cur : months.find(m => m > cur) || months[months.length - 1];
+  const i = range.indexOf(UI.month);
+  const published = months.includes(UI.month);
   const [y, m] = UI.month.split("-").map(Number);
   const list = myShifts().filter(s => s.date.startsWith(UI.month));
   const tt = list.filter(s => s.kind === "turno");
@@ -378,11 +390,13 @@ function renderTurni() {
   const calUrl = `webcal://${location.host}/cal/${ME.calToken}.ics`;
   const t = today();
   const navBtn = (dir, dis) => h("button", { class: "icon-btn", "aria-label": dir < 0 ? "Mese precedente" : "Mese successivo", disabled: dis,
-    onclick: () => { UI.month = months[i + dir]; render(); } }, ico(dir < 0 ? "left" : "right", 18));
+    onclick: () => { UI.month = range[i + dir]; render(); } }, ico(dir < 0 ? "left" : "right", 18));
   const kindTag = s => s.kind === "turno" ? h("span", { class: "tag" + (isNight(s) ? " night" : isFest(s) ? " fest" : "") }, (s.hours || 6) + " h")
     : h("span", { class: "tag grey" }, s.kind === "assenza" ? "Assenza" : s.kind === "riposo" ? "Riposo" : "Attività");
   return [
-    h("div", { class: "between" }, navBtn(-1, i <= 0), h("h1", { style: "font-size:22px" }, cap(MONTHS[m - 1]) + " " + y), navBtn(1, i >= months.length - 1)),
+    h("div", { class: "between" }, navBtn(-1, i <= 0), h("h1", { style: "font-size:22px" }, cap(MONTHS[m - 1]) + " " + y), navBtn(1, i >= range.length - 1)),
+    ...(published ? [] : [notYet(UI.month)]),
+  ].concat(!published ? [] : [
     h("div", { class: "stats" },
       h("div", { class: "stat" }, h("b", {}, tt.length), h("span", {}, "turni")),
       h("div", { class: "stat" }, h("b", {}, hours + " h"), h("span", {}, "ore")),
@@ -400,7 +414,7 @@ function renderTurni() {
         h("div", { class: "grow" }, h("b", {}, s.label), h("span", { class: "s" }, s.time ? timeTxt(s.time) : s.kind === "riposo" ? "dopo la notte" : "")),
         kindTag(s));
     })) : h("div", { class: "card empty" }, "Nessun turno questo mese."),
-  ];
+  ]);
 }
 
 // ------------------------------------------------------------------ TEAM
@@ -414,16 +428,18 @@ function renderTeamMonth() {
   const months = ME.months || [];
   if (!months.length) return [h("div", { class: "between" }, h("h1", {}, "Team"), teamModeBtns()), h("div", { class: "card empty" }, "Il responsabile non ha ancora pubblicato i turni.")];
   const cur = today().slice(0, 7);
-  if (!UI.teamMonth || !months.includes(UI.teamMonth)) UI.teamMonth = months.includes(cur) ? cur : months.find(m => m > cur) || months[months.length - 1];
-  const i = months.indexOf(UI.teamMonth);
+  const range = monthRange(months);
+  if (!UI.teamMonth || !range.includes(UI.teamMonth)) UI.teamMonth = months.includes(cur) ? cur : months.find(m => m > cur) || months[months.length - 1];
+  const i = range.indexOf(UI.teamMonth);
+  const published = months.includes(UI.teamMonth);
   const [y, m] = UI.teamMonth.split("-").map(Number);
   const nav = (dir, dis) => h("button", { class: "icon-btn", "aria-label": dir < 0 ? "Mese precedente" : "Mese successivo", disabled: dis,
-    onclick: () => { UI.teamMonth = months[i + dir]; render(); } }, ico(dir < 0 ? "left" : "right", 18));
+    onclick: () => { UI.teamMonth = range[i + dir]; render(); } }, ico(dir < 0 ? "left" : "right", 18));
   return [
     h("div", { class: "between" }, h("h1", {}, "Team"), teamModeBtns()),
     h("div", { class: "between" }, nav(-1, i <= 0), h("h2", { style: "margin:0" }, cap(MONTHS[m - 1]) + " " + y),
-      h("div", { class: "row" }, h("button", { class: "btn", style: "min-height:36px", onclick: () => openPdf(UI.teamMonth) }, ico("down", 16), "PDF"), nav(1, i >= months.length - 1))),
-    h("div", { class: "card", style: "overflow:auto" }, monthSheet(UI.teamMonth)),
+      h("div", { class: "row" }, published ? h("button", { class: "btn", style: "min-height:36px", onclick: () => openPdf(UI.teamMonth) }, ico("down", 16), "PDF") : null, nav(1, i >= range.length - 1))),
+    published ? h("div", { class: "card", style: "overflow:auto" }, monthSheet(UI.teamMonth)) : notYet(UI.teamMonth),
     h("span", { class: "tiny muted" }, "In evidenza i tuoi turni. Delle assenze dei colleghi vedi solo i giorni, non il motivo."),
   ];
 }

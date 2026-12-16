@@ -178,6 +178,14 @@ class Mobile:
                           "color": d.get("color") or "#5f7a2f"}
                 for d in self.data["doctors"] if d.get("active", True)}
 
+    def visible_months(self):
+        """Mesi che i telefoni vedono: quelli pubblicati più tutti i mesi passati con dei turni (lo storico).
+        I mesi da adesso in poi arrivano ai telefoni solo quando il responsabile li pubblica."""
+        cur = dt.date.today().strftime("%Y-%m")
+        past = {k[:7] for k, row in self.data["assignments"].items()
+                if k[:7] < cur and isinstance(row, dict) and any(v for x, v in row.items() if not x.startswith("_"))}
+        return sorted(set(self.cfg["months"]) | past)
+
     def publish_payload(self):
         data = self.data
         st = data["settings"]
@@ -186,7 +194,8 @@ class Mobile:
         docs = {d["id"] for d in R.doctors}
         shifts = {d: [] for d in docs}
         team, festivi = {}, []
-        for ym in sorted(self.cfg["months"]):
+        months = self.visible_months()
+        for ym in months:
             first = core.parse_date(ym + "-01")
             first, last = core.month_bounds(first)
             for d in core.daterange(first, last):
@@ -231,7 +240,7 @@ class Mobile:
                 team[iso] = {"slots": tslots, "absent": absent, "rest": rest, "fest": t == "festivo", "note": row.get("_note", "")}
         for v in shifts.values():
             v.sort(key=lambda s: s["date"])
-        return {"shifts": shifts, "team": team, "months": sorted(self.cfg["months"]), "festivi": festivi,
+        return {"shifts": shifts, "team": team, "months": months, "festivi": festivi,
                 "ward": st.get("wardName") or "Medicina D"}
 
     # ------------------------------------------------------------ sincronizzazione
