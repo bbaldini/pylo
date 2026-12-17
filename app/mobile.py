@@ -97,10 +97,11 @@ class Mobile:
         self._loop = None
         with svc.store.lock:
             cfg_of(svc.data)
-            if svc.store.fresh and builtin_hub():
-                # computer nuovo: prima di tutto va collegato a Pylo Hub e va scaricato l'archivio,
-                # altrimenti i dati vuoti di questo computer finirebbero sul server e sui telefoni
-                svc.data["settings"]["hubSetup"] = "da-fare"
+            st = svc.data["settings"]
+            if builtin_hub() and not self.cfg["hubUrl"] and not st.get("hubSetup"):
+                # computer non ancora collegato a Pylo Hub (nuovo, o con dati di una versione vecchia): prima va
+                # collegato e va scaricato l'archivio, altrimenti i suoi dati finirebbero sul server e sui telefoni
+                st["hubSetup"] = "da-fare"
                 svc.store.save(quiet=True)
         if self.cfg["enabled"]:
             self.start()
@@ -593,4 +594,5 @@ class Mobile:
         return {"enabled": c["enabled"], "url": self.public_url() if c["enabled"] else "", "error": self.error,
                 "lastSync": self.last_sync, "linked": self.linked, "months": c["months"], "responsabile": c.get("responsabile"),
                 "open": open_n, "pending": self.pending() if c["enabled"] else [], "port": c["port"], "local": not c["hubUrl"], "hubUrl": c["hubUrl"],
-                "hubSetup": self.data["settings"].get("hubSetup"), "builtinHub": bool(builtin_hub())}
+                "hubSetup": self.data["settings"].get("hubSetup"), "builtinHub": bool(builtin_hub()),
+                "hasData": bool(self.data["assignments"])}

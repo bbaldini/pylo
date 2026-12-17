@@ -67,6 +67,17 @@ class Hub:
         self.st = self._load()
         self.archive = archivio.Archive(data_dir)       # l'archivio completo di Pylo, condiviso tra i computer
 
+    def log_access(self, line):
+        p = os.path.join(os.path.dirname(self.path), "accessi.log")
+        try:
+            with self.lock:
+                if os.path.exists(p) and os.path.getsize(p) > 2_000_000:
+                    os.replace(p, p + ".1")              # tengo solo l'ultimo pezzo
+                with open(p, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+        except OSError:
+            pass
+
     # ------------------------------------------------------------ archivio
     def _load(self):
         base = {"doctors": {}, "invites": {}, "tokens": {}, "cal": {}, "shifts": {}, "team": {}, "months": [],
@@ -413,6 +424,16 @@ def make_handler(hub):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
+
+        def log_request(self, code="-", size="-"):
+            # registro dei collegamenti (per capire chi arriva al server): niente chiavi, niente parametri
+            path = urlparse(self.path).path
+            if self.command == "GET" and not path.startswith(("/m/api/", "/hub/api/")) and path not in ("/", "/index.html"):
+                return                                 # file della pagina (icone, script…): non interessano
+            ua = self.headers.get("User-Agent") or ""
+            who = "Pylo computer" if ua.startswith("Python-urllib") else "iPhone" if "iPhone" in ua else \
+                "Android" if "Android" in ua else "Windows" if "Windows" in ua else "Mac" if "Macintosh" in ua else "altro"
+            hub.log_access(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {self._ip()} {who} {self.command} {path} {code}")
 
         def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
             if isinstance(body, (dict, list)) or body is None:

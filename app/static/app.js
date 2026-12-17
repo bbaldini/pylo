@@ -1143,7 +1143,10 @@ async function hubSetup() {
   for (;;) {
     const inp = h("input", { type: "password", autocomplete: "off", style: { width: "100%" } });
     const v = await modal("Collega Pylo a Pylo Hub", h("div", {},
-      h("p", {}, "Su questo computer Pylo non ha ancora i dati. Scrivi la chiave di Pylo Hub (quella del server): scarico turni, medici e storico dal server e i telefoni restano collegati."),
+      M.hasData
+        ? h("p", {}, "Questo computer non è ancora collegato a Pylo Hub: i turni fatti qui non li vede nessun altro. Scrivi la chiave di Pylo Hub (quella del server): scarico turni, medici e storico dal server. ",
+            h("b", {}, "I dati di questo computer vengono sostituiti da quelli del server"), " (ne tengo una copia nella cartella dei dati): i mesi pubblicati solo qui vanno ripubblicati dopo.")
+        : h("p", {}, "Su questo computer Pylo non ha ancora i dati. Scrivi la chiave di Pylo Hub (quella del server): scarico turni, medici e storico dal server e i telefoni restano collegati."),
       h("label", { class: "field" }, "Chiave di Pylo Hub", inp),
       err ? h("p", {}, h("span", { class: "pill err" }, err)) : null),
       [{ label: "Usa solo su questo computer", value: "skip" }, { label: "Collega", value: "ok", cls: "primary" }], { icon: "☁️" });
