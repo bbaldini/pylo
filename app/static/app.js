@@ -516,7 +516,8 @@ async function renderMedici(view) {
   const doc = docById(UI.doc);
   const tabs = h("div", { class: "doc-tabs", id: "doc-tabs" }, S.doctors.map(d => h("button", { class: "doc-tab" + (d.id === UI.doc ? " on" : ""), onclick: () => { UI.doc = d.id; saveUI(); route(); } },
     avatar(d), d.name, d.active ? null : h("span", { class: "pill warn" }, "non attivo"))),
-  h("button", { class: "btn", onclick: addDoctor }, "＋ Aggiungi medico"));
+  h("button", { class: "btn", onclick: addDoctor }, "＋ Aggiungi medico"),
+  h("button", { class: "btn", onclick: manageDoctors }, "✏️ Modifica / elimina medici"));
   if (!doc) { view.replaceChildren(tabs, h("div", { class: "empty" }, "Nessun medico.")); return; }
 
   const months = [-1, 0, 1].map(k => { const d = new Date(UI.year, UI.month + k, 1); return { y: d.getFullYear(), m: d.getMonth(), k }; });
@@ -647,6 +648,38 @@ function profileEditor(doc) {
     h("h3", { style: { marginTop: "18px" } }, "Settimana tipo — spunta i turni che NON fa"),
     h("div", { class: "table-scroll" }, week),
     h("h3", { style: { marginTop: "14px" } }, "Note e regole nuove"), note);
+}
+
+// elenco di tutti i medici: nome, colore, in servizio, elimina (il profilo completo resta in fondo alla pagina)
+async function manageDoctors() {
+  const rows = S.doctors.map(d => ({ d, name: h("input", { type: "text", value: d.name, style: { flex: 1, minWidth: "160px" } }),
+    color: h("input", { type: "color", value: d.color, style: { width: "48px", height: "34px", padding: "2px" } }),
+    active: h("input", { type: "checkbox", checked: d.active }), del: false }));
+  const list = h("div", {});
+  const draw = () => list.replaceChildren(...rows.filter(r => !r.del).map(r => h("div", { class: "list-item", style: { gap: "10px" } },
+    avatar(r.d), h("b", { style: { width: "42px" } }, r.d.initials), r.name, r.color,
+    h("label", { class: "switch", title: "Tolta la spunta, il medico resta nell'elenco ma non entra nei turni" }, r.active, "In servizio"),
+    h("button", { class: "btn small", title: "Apri il profilo completo (regole, esenzioni, settimana tipo)", onclick: () => { back(); UI.doc = r.d.id; saveUI(); location.hash = "#/medici"; route().then(() => setTimeout(() => $("#profile-card") && $("#profile-card").scrollIntoView({ behavior: "smooth" }), 100)); } }, "Profilo"),
+    h("button", { class: "btn small danger", onclick: async () => {
+      if (await confirmBox("Eliminare il medico?", `Tolgo ${r.d.name} dall'elenco (diventa definitivo quando premi «Salva»). I turni già assegnati restano scritti con le sue iniziali. Se è solo un'assenza lunga, meglio togliere la spunta «In servizio».`, "Elimina", "danger")) { r.del = true; draw(); }
+    } }, "Elimina"))));
+  draw();
+  let back = () => {};
+  const p = modal("Modifica o elimina medici", h("div", {}, list,
+    h("p", { class: "muted small", style: { marginTop: "8px" } }, "Le iniziali non si cambiano: sono il codice dei turni già scritti. Regole ed esenzioni sono nel «Profilo» di ciascuno.")),
+    [{ label: "Annulla", value: null }, { label: "💾 Salva", value: "ok", cls: "primary" }], { width: "760px" });
+  back = () => { const b = $("#modal-root .modal-back:last-child"); if (b) b.querySelector("header .icon-btn").click(); };
+  if (await p !== "ok") return;
+  try {
+    for (const r of rows) {
+      if (r.del) { await api.post("/api/doctor/delete", { id: r.d.id }); if (UI.doc === r.d.id) UI.doc = null; continue; }
+      const nm = r.name.value.trim() || r.d.name;
+      if (nm !== r.d.name || r.color.value !== r.d.color || r.active.checked !== r.d.active)
+        await api.post("/api/doctor", { id: r.d.id, name: nm, color: r.color.value, active: r.active.checked });
+    }
+    toast("Medici aggiornati");
+  } catch (e) { toast(e.message, true); }
+  refresh();
 }
 
 async function addDoctor(prefill) {
@@ -1362,6 +1395,7 @@ const GUIDE = {
     ["Statistiche", "In 👩‍⚕️ Medici: per il mese scelto, il precedente e il successivo, notti feriali, notti festive/prefestive, festivi, super festivi, pomeriggi, settori, RESPO, sabati, riposi e assenze; poi l'anno con il grafico e il confronto con i colleghi."],
     ["Rotazione (RULLO)", "La tabella «Rotazione» mostra per ogni categoria l'ultima volta di ciascuno e a chi tocca: la generazione automatica segue questo ordine."],
     ["Profilo", "In fondo alla pagina: esenzioni, regole, settimana tipo (turni esclusi per giorno), impegni fissi, limiti, note. «💾 Salva profilo»."],
+    ["Modificare o eliminare un medico", "In alto, accanto a «＋ Aggiungi medico», il pulsante «✏️ Modifica / elimina medici» apre l'elenco di tutti: si cambiano nome, colore e «In servizio», si elimina chi non c'è più, poi «💾 Salva». I turni già scritti restano con le sue iniziali. Per un'assenza lunga meglio togliere «In servizio» che eliminare."],
   ],
   "Storico Excel": [
     ["Carica il foglio del reparto", "In 📂 Storico trascina l'Excel dei turni così com'è: legge turni, notti del reparto, assenze, corsi e la scheda RULLO."],
