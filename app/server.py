@@ -18,7 +18,7 @@ from archivio_sync import ArchiveSync
 from mobile import Mobile
 from service import Service
 
-VERSION = "1.5.0"          # da tenere uguale al tag della release (vX.Y.Z)
+VERSION = "1.5.1"          # da tenere uguale al tag della release (vX.Y.Z)
 BROWSER_MODE = False
 WEB = None                 # Pylo nel browser sul server (NAS): web.Web, con accesso e sessioni
 LAST_PING = 0.0
@@ -207,6 +207,10 @@ class App:
             if path == "/api/chat":
                 with self.chat_lock:
                     return self.chat.send(b.get("text", ""), b.get("attachments", []))
+            if path == "/api/openai/test":
+                import chat as chatmod
+                st = s.data["settings"]
+                return chatmod.test_openai_key(st.get("openaiKey"), st.get("openaiModel"))
             if path == "/api/chat/reset":
                 self.chat.reset(); return {"ok": True}
             if path == "/api/mobile/settings":

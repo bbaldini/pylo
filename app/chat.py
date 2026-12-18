@@ -39,6 +39,54 @@ def _echo_blocks(blocks):
     return out or [{"type": "text", "text": "(nessuna risposta)"}]
 
 
+def clean_key(k):
+    """La chiave senza spazi, a capo o caratteri invisibili presi copiandola."""
+    return "".join(ch for ch in (k or "") if ch.isascii() and not ch.isspace() and ch.isprintable())
+
+
+def explain_openai_auth(detail):
+    d = (detail or "").lower()
+    if "scope" in d or "permission" in d:
+        return ("La chiave ha permessi limitati: su platform.openai.com → API keys creane una nuova con permessi «All» "
+                "(oppure dai a questa il permesso «Model capabilities / Write»).")
+    if "incorrect api key" in d or "invalid" in d:
+        return "La chiave è sbagliata o è stata cancellata: copiala di nuovo intera (inizia con sk-) oppure creane una nuova."
+    if "organization" in d or "project" in d:
+        return "La chiave non è collegata a un progetto attivo: controlla il progetto su platform.openai.com."
+    return "Controlla la chiave in ⚙️ Impostazioni → Assistente."
+
+
+def test_openai_key(key, model=None):
+    """Prova la chiave con una richiesta minima. Restituisce {"ok": bool, "message": testo per l'utente}."""
+    key = clean_key(key)
+    if not key:
+        return {"ok": False, "message": "Nessuna chiave inserita."}
+    try:
+        _openai_req(key, {"model": model or OPENAI_MODEL, "messages": [{"role": "user", "content": "Rispondi solo: ok"}],
+                          "max_completion_tokens": 16}, timeout=60)
+        return {"ok": True, "message": f"✅ La chiave funziona con il modello {model or OPENAI_MODEL}."}
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "ignore")
+        try:
+            err = json.loads(raw).get("error") or {}
+        except ValueError:
+            err = {"message": raw[:300]}
+        code, detail = err.get("code") or err.get("type") or "", err.get("message") or raw[:300]
+        if e.code in (401, 403):
+            msg = explain_openai_auth(detail)
+        elif code == "insufficient_quota" or "quota" in detail.lower():
+            msg = "La chiave è giusta ma non c'è credito: caricalo su platform.openai.com → Billing (a volte serve qualche minuto)."
+        elif code == "model_not_found" or "model" in detail.lower():
+            msg = f"La chiave è giusta ma il modello «{model or OPENAI_MODEL}» non è disponibile: prova a cambiarlo."
+        elif "max_completion_tokens" in detail or "max_tokens" in detail:
+            return {"ok": True, "message": "✅ La chiave funziona."}
+        else:
+            msg = f"Errore {e.code}."
+        return {"ok": False, "message": f"⚠️ {msg}\n\nRisposta di OpenAI: {detail}"}
+    except (urllib.error.URLError, OSError) as e:
+        return {"ok": False, "message": f"⚠️ Non riesco a collegarmi a OpenAI: {e}"}
+
+
 def _openai_req(key, body, timeout=300):
     req = urllib.request.Request(OPENAI_URL, data=json.dumps(body).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
@@ -525,7 +573,7 @@ class Chat:
     def send_openai(self, text, attachments):
         s = self.svc
         st = s.data["settings"]
-        key = (st.get("openaiKey") or "").strip()
+        key = clean_key(st.get("openaiKey"))
         chat = s.data["chat"]
         if not key:
             return {"error": "Per usare OpenAI serve la chiave: inseriscila in ⚙️ Impostazioni → Assistente."}
@@ -596,8 +644,8 @@ class Chat:
             except ValueError:
                 err = {"message": raw[:300]}
             code, detail = err.get("code") or err.get("type") or "", err.get("message") or raw[:300]
-            if e.code == 401:
-                return self._fail(chat, "La chiave di OpenAI non è valida. Controllala in ⚙️ Impostazioni.")
+            if e.code in (401, 403):
+                return self._fail(chat, "OpenAI non accetta la chiave. " + explain_openai_auth(detail) + f"\n\nRisposta di OpenAI: {detail}")
             if code == "insufficient_quota" or "quota" in detail.lower() or "billing" in detail.lower():
                 return self._fail(chat, "Sulla chiave di OpenAI non c'è più credito: va ricaricato su platform.openai.com → Billing.")
             if e.code == 429:

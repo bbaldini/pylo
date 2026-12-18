@@ -576,10 +576,12 @@ class Service:
     def set_settings(self, patch):
         with self.store.lock:
             for k, v in patch.items():
-                if k in ("apiKey", "openaiKey") and (not v or v.startswith("••••")):
+                if k in ("apiKey", "openaiKey") and (not v or "••••" in v):
                     if v == "":
                         self.data["settings"][k] = ""
                     continue
+                if k in ("apiKey", "openaiKey"):
+                    v = "".join(ch for ch in v if ch.isascii() and not ch.isspace() and ch.isprintable())
                 self.data["settings"][k] = v
             core._hol_cache.clear()
             self.store.save()

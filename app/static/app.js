@@ -883,7 +883,12 @@ function aiCard(st, key, model) {
       h("div", { class: "subcard" }, h("h3", {}, "☁️ OpenAI (ChatGPT)"),
         h("p", { class: "muted small" }, "Via Internet, con una chiave API (platform.openai.com → API keys; il credito si ricarica in Billing). Legge anche foto e PDF. Ogni messaggio ha un piccolo costo."),
         h("div", { class: "row" }, gKey, h("label", { class: "field" }, "Modello", gModel),
-          h("button", { class: "btn primary", onclick: async () => { await api.post("/api/settings", { openaiKey: gKey.value.trim(), openaiModel: gModel.value.trim() || "gpt-5.6-terra" }); toast("Salvato"); refresh(); } }, "Salva")),
+          h("button", { class: "btn primary", onclick: async () => {
+            await api.post("/api/settings", { openaiKey: gKey.value.trim(), openaiModel: gModel.value.trim() || "gpt-5.6-terra" });
+            const r = await busy("Provo la chiave con OpenAI…", () => api.post("/api/openai/test", {}));
+            await refresh();
+            setTimeout(() => modal(r.ok ? "OpenAI funziona" : "OpenAI non funziona ancora", h("p", { style: { whiteSpace: "pre-wrap" } }, r.message)), 50);
+          } }, "Salva e prova")),
         st.hasOpenaiKey ? h("p", { class: "small", style: { color: "var(--green-dark)" } }, "✅ Chiave impostata.") : h("p", { class: "small muted" }, "Nessuna chiave inserita.")),
       h("div", { class: "subcard" }, h("h3", {}, "☁️ Claude (Anthropic)"),
         h("p", { class: "muted small" }, "Via Internet, con una chiave API (platform.claude.com → API Keys). Legge anche foto e PDF. Ogni messaggio ha un piccolo costo."),
