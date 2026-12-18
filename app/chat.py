@@ -610,7 +610,8 @@ class Chat:
         try:
             for _ in range(MAX_ROUNDS):
                 r = _openai_req(key, {"model": model, "messages": [{"role": "developer", "content": SYSTEM}] + msgs,
-                                      "tools": tools, "max_completion_tokens": 16000})
+                                      "tools": tools, "max_completion_tokens": 16000,
+                                      "reasoning_effort": "none"})   # con gli strumenti, su /chat/completions OpenAI vuole il ragionamento spento
                 choice = (r.get("choices") or [{}])[0]
                 m = choice.get("message") or {}
                 calls = m.get("tool_calls") or []
