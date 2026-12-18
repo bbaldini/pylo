@@ -868,41 +868,25 @@ function activitiesCard(st) {
       } }, "＋ Aggiungi attività")));
 }
 
-// ------------------------------------------------------------------ ASSISTENTE: Ollama o Claude
+// ------------------------------------------------------------------ ASSISTENTE: OpenAI o Claude
 function aiCard(st, key, model) {
+  const cur = ["openai", "claude"].includes(st.engine) ? st.engine : "auto";
   const eng = h("select", { onchange: async e => { await api.post("/api/settings", { engine: e.target.value }); toast("Salvato"); refresh(); } },
-    [["auto", "Automatico (Claude se c'è la chiave, altrimenti Ollama)"], ["ollama", "Ollama — sul computer, gratuito, senza Internet"], ["claude", "Claude — via Internet, più bravo, a consumo"]]
-      .map(([v, l]) => h("option", { value: v, selected: (st.engine || "auto") === v }, l)));
-  const oModel = h("input", { type: "text", value: st.ollamaModel || "qwen3.5:9b", style: { width: "180px" } });
-  const status = h("div", { class: "ollama-status muted" }, "Controllo Ollama…");
-  const draw = async () => {
-    if (!status.isConnected && status.dataset.drawn) return;
-    status.dataset.drawn = 1;
-    let o; try { o = await api.get("/api/ollama"); } catch (e) { o = { running: false }; }
-    const su = o.setup || {};
-    const working = ["check", "install", "start", "pull"].includes(su.phase);
-    const bar = su.progress != null ? h("div", { class: "pbar" }, h("div", { style: { width: su.progress + "%" } })) : null;
-    status.replaceChildren(
-      h("div", {}, "Pylo ora usa: ", h("b", {}, o.engine === "ollama" ? "Ollama (sul computer)" : "Claude (Internet)")),
-      working ? h("div", {}, h("span", { class: "spinner" }), " ", su.message || "Preparo Ollama…", bar,
-        h("div", { class: "muted small" }, "Pylo installa Ollama e scarica il modello da solo: può volerci un po' (alcuni GB). Puoi continuare a usare l'app."))
-        : [o.running ? h("div", { style: { color: "var(--green-dark)" } }, "✅ Ollama è attivo") : h("div", { style: { color: "var(--warn)" } }, "⚠️ Ollama non è ancora pronto su questo computer."),
-          o.running && o.installed ? h("div", { style: { color: "var(--green-dark)" } }, `✅ Modello ${o.model} pronto`) : null,
-          su.phase === "error" ? h("div", { class: "small", style: { color: "var(--danger)" } }, "Errore: " + su.error) : null,
-          !(o.running && o.installed) ? h("button", { class: "btn primary", onclick: async () => { await api.post("/api/ollama/setup"); toast("Preparo Ollama…"); setTimeout(draw, 800); } },
-            o.running ? `⬇️ Scarica il modello ${o.model}` : "⬇️ Installa e avvia Ollama") : null]);
-    if (working) setTimeout(draw, 2000);
-  };
-  draw();
+    [["auto", "Automatico (OpenAI se c'è la sua chiave, altrimenti Claude)"], ["openai", "OpenAI (ChatGPT)"], ["claude", "Claude (Anthropic)"]]
+      .map(([v, l]) => h("option", { value: v, selected: cur === v }, l)));
+  const gKey = h("input", { type: "password", value: st.openaiKey || "", placeholder: "sk-…", style: { flex: 1, minWidth: "240px" } });
+  const gModel = h("input", { type: "text", value: st.openaiModel || "gpt-5.6-terra", style: { width: "160px" }, title: "Modello OpenAI (es. gpt-5.6-terra)" });
   return h("div", { class: "card", id: "settings-ai" }, h("h2", {}, "💬 Assistente Pylo"),
     h("div", { class: "row" }, h("label", { class: "field", style: { flex: 1 } }, "Motore dell'assistente", eng)),
+    h("p", { class: "muted small" }, "Pylo ora usa: ", h("b", {}, engineLabel())),
     h("div", { class: "grid2", style: { marginTop: "12px" } },
-      h("div", { class: "subcard" }, h("h3", {}, "🖥️ Ollama (consigliato, gratuito)"),
-        h("p", { class: "muted small" }, "Gira su questo computer: niente chiave, niente costi, i dati non escono dal PC. Pylo lo installa e lo prepara da solo. È un po' meno bravo di Claude e non legge le foto."),
-        h("div", { class: "row" }, h("label", { class: "field" }, "Modello", oModel), h("button", { class: "btn", onclick: async () => { await api.post("/api/settings", { ollamaModel: oModel.value.trim() }); toast("Salvato"); draw(); } }, "Salva")),
-        status),
+      h("div", { class: "subcard" }, h("h3", {}, "☁️ OpenAI (ChatGPT)"),
+        h("p", { class: "muted small" }, "Via Internet, con una chiave API (platform.openai.com → API keys; il credito si ricarica in Billing). Legge anche foto e PDF. Ogni messaggio ha un piccolo costo."),
+        h("div", { class: "row" }, gKey, h("label", { class: "field" }, "Modello", gModel),
+          h("button", { class: "btn primary", onclick: async () => { await api.post("/api/settings", { openaiKey: gKey.value.trim(), openaiModel: gModel.value.trim() || "gpt-5.6-terra" }); toast("Salvato"); refresh(); } }, "Salva")),
+        st.hasOpenaiKey ? h("p", { class: "small", style: { color: "var(--green-dark)" } }, "✅ Chiave impostata.") : h("p", { class: "small muted" }, "Nessuna chiave inserita.")),
       h("div", { class: "subcard" }, h("h3", {}, "☁️ Claude (Anthropic)"),
-        h("p", { class: "muted small" }, "Via Internet, con una chiave API (console.anthropic.com → API Keys). Legge anche foto e PDF. Ogni messaggio ha un piccolo costo."),
+        h("p", { class: "muted small" }, "Via Internet, con una chiave API (platform.claude.com → API Keys). Legge anche foto e PDF. Ogni messaggio ha un piccolo costo."),
         h("div", { class: "row" }, key, model, h("button", { class: "btn primary", onclick: async () => { await api.post("/api/settings", { apiKey: key.value.trim(), model: model.value }); toast("Salvato"); refresh(); } }, "Salva")),
         st.hasApiKey ? h("p", { class: "small", style: { color: "var(--green-dark)" } }, "✅ Chiave impostata.") : h("p", { class: "small muted" }, "Nessuna chiave inserita."))));
 }
@@ -1127,7 +1111,7 @@ function archiveCard() {
   const A = S.archive || {};
   const card = h("div", { class: "card" }, h("h2", {}, "☁️ Archivio condiviso"),
     h("p", {}, "Medici, turni, storico, griglie, assenze e desiderata stanno su Pylo Hub (il server) e ogni computer con Pylo vede gli stessi dati. ",
-      h("span", { class: "muted small" }, "Restano solo su questo computer: la conversazione con Pylo, gli allegati, «Annulla», la chiave API e le impostazioni di Ollama.")));
+      h("span", { class: "muted small" }, "Restano solo su questo computer: la conversazione con Pylo, gli allegati, «Annulla», e le chiavi API.")));
   if (!A.hubConfigured) {
     card.append(h("p", { class: "muted" }, "Serve prima il server: in «📱 Pylo Mobile» → «Server per usarlo fuori casa» scrivi indirizzo e chiave di Pylo Hub."));
     return card;
@@ -1308,31 +1292,20 @@ async function drawChat() {
   const sugg = ["Chi è di notte questo fine settimana?", "Filippa vorrebbe libero il 24 dicembre", "Ti allego la griglia guardie di gennaio", "Andrea è in ferie dal 3 al 10 agosto", "Come sono distribuite le notti quest'anno?"];
   body.replaceChildren(
     h("div", { class: "msg assistant" }, "Ciao! Sono Pylo 🦠 — ti aiuto con i turni.\n\nPuoi chiedermi di cambiare o scambiare un turno, segnare ferie e desiderata, controllare le regole, o allegarmi un file (Excel, PDF, una foto del foglio turni) con il 📎.",
-      (S.settings.engine === "claude" && !S.settings.hasApiKey) ? h("div", { class: "actions" }, "⚠️ Per usare Claude va inserita la chiave in ", h("a", { href: "#/impostazioni" }, "⚙️ Impostazioni"), ".")
-        : h("div", { class: "actions" }, "Motore: ", (S.settings.engine === "claude" || (S.settings.engine !== "ollama" && S.settings.hasApiKey)) ? "Claude (Internet)" : "Ollama, sul computer (gratuito)", " · ", h("a", { href: "#/impostazioni" }, "cambia"))),
+      (engineName() === "claude" && !S.settings.hasApiKey) || (engineName() === "openai" && !S.settings.hasOpenaiKey)
+        ? h("div", { class: "actions" }, "⚠️ Per usare " + (engineName() === "openai" ? "OpenAI" : "Claude") + " va inserita la chiave in ", h("a", { href: "#/impostazioni" }, "⚙️ Impostazioni"), ".")
+        : h("div", { class: "actions" }, "Motore: ", engineLabel(), " · ", h("a", { href: "#/impostazioni" }, "cambia"))),
     msgs.length ? null : h("div", { class: "suggest" }, sugg.map(s => h("button", { type: "button", onclick: () => { $("#chat-input").value = s; $("#chat-input").focus(); } }, s))),
     msgs.map(msgEl));
   body.scrollTop = body.scrollHeight;
-  ollamaBanner();
 }
-let _obTimer = null;
-async function ollamaBanner() {
-  clearTimeout(_obTimer);
-  const eng = S.settings.engine || "auto";
-  if (!(eng === "ollama" || (eng === "auto" && !S.settings.hasApiKey))) return;
-  let o; try { o = await api.get("/api/ollama"); } catch (e) { return; }
-  const body = $("#chat-body"); if (!body) return;
-  body.querySelector(".ollama-banner")?.remove();
-  const su = o.setup || {};
-  const working = ["check", "install", "start", "pull"].includes(su.phase);
-  if (o.running && o.installed && !working) return;
-  body.prepend(h("div", { class: "msg assistant ollama-banner" },
-    working ? [h("span", { class: "spinner" }), " Preparo il mio cervello sul computer: ", su.message || "…",
-      su.progress != null ? h("div", { class: "pbar" }, h("div", { style: { width: su.progress + "%" } })) : null,
-      h("div", { class: "muted small" }, "Succede una volta sola. Intanto puoi usare l'app normalmente.")]
-      : [su.phase === "error" ? "⚠️ Non sono riuscito a preparare Ollama: " + su.error : "⚠️ Ollama non è ancora pronto.", " ",
-        h("button", { class: "btn", onclick: async () => { await api.post("/api/ollama/setup"); setTimeout(ollamaBanner, 800); } }, "Riprova")]));
-  if (working) _obTimer = setTimeout(ollamaBanner, 3000);
+function engineName() {
+  const e = S.settings.engine || "auto";
+  if (e === "openai" || e === "claude") return e;
+  return S.settings.hasApiKey && !S.settings.hasOpenaiKey ? "claude" : "openai";
+}
+function engineLabel() {
+  return { openai: "OpenAI (ChatGPT)", claude: "Claude (Anthropic)" }[engineName()];
 }
 async function sendChat() {
   const ta = $("#chat-input");
@@ -1389,7 +1362,7 @@ const GUIDE = {
     ["Apri Pylo", "Il batterio verde in basso a destra 🦠 è Pylo, l'assistente. Scrivigli come a un collega: «Lorenzo non può fare la notte del 12, chi lo sostituisce?»."],
     ["Cosa sa fare", "Leggere e cambiare i turni, scambiarli, segnare ferie e desiderata, leggere e salvare la griglia guardie, controllare le regole, dare le statistiche, cambiare le regole di un medico."],
     ["Allegare file", "Con la graffetta 📎: la griglia guardie (PDF, Excel o foto), il foglio turni, documenti. Es.: «questa è la griglia di gennaio, segna le notti di Medicina D»."],
-    ["Ollama o Claude", "Pylo può usare Ollama (gira sul computer, gratuito, senza Internet) oppure Claude (via Internet con una chiave, più bravo e legge le foto). Si sceglie in ⚙️ Impostazioni → Assistente."],
+    ["OpenAI o Claude", "Pylo usa OpenAI (ChatGPT) oppure Claude, via Internet con una chiave: leggono anche foto e PDF. Si sceglie in ⚙️ Impostazioni → Assistente."],
   ],
   "Medici e rotazione": [
     ["Statistiche", "In 👩‍⚕️ Medici: per il mese scelto, il precedente e il successivo, notti feriali, notti festive/prefestive, festivi, super festivi, pomeriggi, settori, RESPO, sabati, riposi e assenze; poi l'anno con il grafico e il confronto con i colleghi."],

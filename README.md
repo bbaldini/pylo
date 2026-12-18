@@ -42,20 +42,14 @@ Il repository è privato: per scaricare bisogna essere entrati in GitHub con un 
    (oppure chiudi la pagina: si spegne da solo dopo un minuto e mezzo).
 4. Funziona sulle distribuzioni recenti a 64 bit (Ubuntu 22.04 o più nuove, Fedora, Debian 12…).
 
-## Pylo, l'assistente: Ollama (gratuito) o Claude
+## Pylo, l'assistente: OpenAI o Claude
 
-In ⚙️ *Impostazioni → Assistente* si sceglie il motore.
+In ⚙️ *Impostazioni → Assistente* si inserisce la chiave e si sceglie il motore (in automatico: OpenAI se c'è la sua chiave, altrimenti Claude).
 
-- **Ollama** (consigliato): l'intelligenza artificiale gira sul computer, gratis e senza Internet; i dati non escono dal computer.
-  - **Non serve installare niente a mano**: al primo avvio Pylo scarica e installa Ollama da solo (per l'utente, senza
-    permessi di amministratore), lo avvia e scarica il modello (qwen3.5:9b, circa 6,6 GB, una volta sola).
-    L'avanzamento si vede nel pannello di Pylo e in *Impostazioni → Assistente*; intanto l'app si usa normalmente.
-  - Se qualcosa va storto, in *Impostazioni → Assistente* c'è il pulsante **«Installa e avvia Ollama»** per riprovare.
-  - Su Linux serve il programma `zstd` per estrarre Ollama (`sudo apt install zstd`); in alternativa
-    `curl -fsSL https://ollama.com/install.sh | sh`.
-  - Servono almeno 8 GB di RAM (meglio 16); risponde in uno-due minuti.
-- **Claude** (Anthropic): via Internet, più bravo e legge anche foto e PDF; serve una chiave API (console.anthropic.com → API Keys)
-  e ogni messaggio ha un piccolo costo.
+- **OpenAI** (ChatGPT): chiave API da platform.openai.com → API keys, con credito prepagato (Billing). Modello predefinito `gpt-5.6-terra`, modificabile.
+- **Claude** (Anthropic): chiave API da platform.claude.com → API Keys.
+
+Entrambi lavorano via Internet, leggono anche foto e PDF e ogni messaggio ha un piccolo costo. Se il credito finisce, Pylo lo dice.
 
 ## Mese nuovo e medici nuovi (tutto dall'app)
 
@@ -86,7 +80,7 @@ assenze e desiderata.
 - Le modifiche fatte su due computer si uniscono da sole (giorno per giorno, medico per medico); se due computer cambiano
   la stessa cosa vince il primo che ha salvato, e l'altro trova la sua versione in una copia `turni.json.prima-di-unire-*`.
 - Senza rete Pylo funziona sulla copia locale e manda le modifiche appena può.
-- Restano su ogni computer: conversazione con Pylo, allegati, «Annulla», chiave API, impostazioni di Ollama.
+- Restano su ogni computer: conversazione con Pylo, allegati, «Annulla», chiavi API.
 - Sul server l'archivio è un solo JSON compresso (`archivio.json.gz`, pochi KB l'anno), con copie in `archivio-copie/`:
   ogni ora per 2 giorni, ogni giorno per 90 giorni, poi una al mese. Gli Excel importati non vengono conservati
   (si tengono solo i turni letti); gli allegati della chat perdono il file originale dopo 30 giorni (resta il testo).
@@ -148,5 +142,5 @@ git tag v1.0.1 && git push origin v1.0.1                         # GitHub compil
 ```
 
 File in `app/`: `core.py` (calendario, regole, generatore, controlli, statistiche), `service.py` (operazioni sui dati),
-`chat.py` (Pylo: Claude API oppure Ollama, con gli stessi strumenti), `excel_io.py` (lettura del foglio del reparto ed export),
+`chat.py` (Pylo: OpenAI oppure Claude, con gli stessi strumenti), `excel_io.py` (lettura del foglio del reparto ed export),
 `server.py` (server locale su 127.0.0.1), `main.py` (finestra nativa con pywebview), `static/` (interfaccia).

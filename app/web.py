@@ -6,7 +6,7 @@
 - Entra solo il responsabile, con cognome e password della web app (le stesse di Pylo Hub). «Scollega» da Pylo
   desktop o «Esci» chiudono anche questa sessione.
 - I dati sono l'archivio condiviso del Hub: quello che si fa qui lo vede Pylo sul computer, e viceversa.
-- Excel e backup si scaricano dal browser. Niente chat con Pylo (Ollama non gira sul NAS) e niente cartelle locali.
+- Excel e backup si scaricano dal browser. Niente chat con Pylo e niente cartelle locali.
 - Pagina sotto /pylo/ (Tailscale Funnel: /pylo → questa porta, / → Pylo Hub).
 """
 import argparse
@@ -27,7 +27,7 @@ REMEMBER = 30 * 86400             # con «Ricordami»: 30 giorni
 RECHECK = 300                     # ogni 5 minuti controllo sul Hub che l'accesso sia ancora valido
 BLOCKED = {"/api/quit", "/api/open-data", "/api/chat", "/api/chat/reset", "/api/ollama/pull", "/api/ollama/setup",
            "/api/archive/connect"}
-LOCAL_SETTINGS = {"apiKey", "engine", "model", "ollamaModel", "ollamaUrl", "ollamaAuto"}
+LOCAL_SETTINGS = {"apiKey", "engine", "model", "openaiKey", "openaiModel", "ollamaModel", "ollamaUrl", "ollamaAuto"}
 
 
 def _h(tok):

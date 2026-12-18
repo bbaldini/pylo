@@ -13,13 +13,12 @@ from urllib.parse import parse_qs, urlparse
 
 import core
 import excel_io
-import ollama_setup
 from chat import Chat
 from archivio_sync import ArchiveSync
 from mobile import Mobile
 from service import Service
 
-VERSION = "1.4.4"          # da tenere uguale al tag della release (vX.Y.Z)
+VERSION = "1.5.0"          # da tenere uguale al tag della release (vX.Y.Z)
 BROWSER_MODE = False
 WEB = None                 # Pylo nel browser sul server (NAS): web.Web, con accesso e sessioni
 LAST_PING = 0.0
@@ -90,11 +89,8 @@ class App:
         self.mobile = Mobile(self.svc)
         self.archive = ArchiveSync(self.svc, self.mobile)
         self.svc.prune_attachments()
-        st = self.svc.data["settings"]
         if WEB:
             WEB.setup(self)
-        elif ollama_setup.wanted(st) and st.get("ollamaAuto", True) and not os.environ.get("PYLO_NO_OLLAMA"):
-            ollama_setup.ensure(st)          # installa/avvia Ollama e scarica il modello, in sottofondo
 
     def route(self, method, path, q, body):
         s = self.svc
@@ -124,9 +120,6 @@ class App:
                 return s.availability(q["date"])
             if path == "/api/chat":
                 return s.data["chat"]["display"]
-            if path == "/api/ollama":
-                import chat as chatmod
-                return {**chatmod.ollama_status(s.data["settings"]), "engine": self.chat.engine(), "setup": ollama_setup.status()}
             if path == "/api/mobile":
                 return self.mobile.status()
             if path == "/api/rest":
@@ -169,8 +162,6 @@ class App:
                 return {"ok": s.remove(b["coll"], b["id"])}
             if path == "/api/settings":
                 s.set_settings(b)
-                if ({"engine", "ollamaModel", "apiKey"} & set(b)) and ollama_setup.wanted(s.data["settings"]):
-                    ollama_setup.ensure(s.data["settings"])
                 return {"ok": True}
             if path == "/api/grid/upload":
                 return s.import_grid(b["name"], base64.b64decode(b["b64"]))
@@ -216,8 +207,6 @@ class App:
             if path == "/api/chat":
                 with self.chat_lock:
                     return self.chat.send(b.get("text", ""), b.get("attachments", []))
-            if path in ("/api/ollama/pull", "/api/ollama/setup"):
-                return ollama_setup.ensure(s.data["settings"], force=True)
             if path == "/api/chat/reset":
                 self.chat.reset(); return {"ok": True}
             if path == "/api/mobile/settings":

@@ -560,6 +560,8 @@ class Service:
         s = dict(d["settings"])
         s["hasApiKey"] = bool(s.get("apiKey"))
         s["apiKey"] = ("•••• " + s["apiKey"][-4:]) if s.get("apiKey") else ""
+        s["hasOpenaiKey"] = bool(s.get("openaiKey"))
+        s["openaiKey"] = ("•••• " + s["openaiKey"][-4:]) if s.get("openaiKey") else ""
         return {"doctors": d["doctors"], "assignments": d["assignments"], "history": d["history"],
                 "historyFiles": d["historyFiles"], "absences": d["absences"], "desiderata": d["desiderata"],
                 "settings": s, "undo": [u["label"] for u in d["undo"]][-5:], "grid": d["grid"],
@@ -574,9 +576,9 @@ class Service:
     def set_settings(self, patch):
         with self.store.lock:
             for k, v in patch.items():
-                if k == "apiKey" and (not v or v.startswith("••••")):
+                if k in ("apiKey", "openaiKey") and (not v or v.startswith("••••")):
                     if v == "":
-                        self.data["settings"]["apiKey"] = ""
+                        self.data["settings"][k] = ""
                     continue
                 self.data["settings"][k] = v
             core._hol_cache.clear()
@@ -586,6 +588,7 @@ class Service:
         d = {k: v for k, v in self.data.items() if k not in ("undo",)}
         d = json.loads(json.dumps(d))
         d["settings"]["apiKey"] = ""
+        d["settings"]["openaiKey"] = ""
         return d
 
     def restore_json(self, d):
@@ -593,8 +596,10 @@ class Service:
             raise ValueError("Il file non sembra un backup dei turni")
         with self.store.lock:
             key = self.data["settings"].get("apiKey", "")
+            okey = self.data["settings"].get("openaiKey", "")
             base = core.default_data()
             base.update(d)
             base["settings"]["apiKey"] = key
+            base["settings"]["openaiKey"] = okey
             self.store.data = base
             self.store.save()

@@ -8,40 +8,10 @@ import urllib.error
 import urllib.request
 
 import core
-import ollama_setup
 
 MODEL_DEFAULT = "claude-opus-5-5"
-OLLAMA_URL = "http://127.0.0.1:11434"
-OLLAMA_MODEL = "qwen3.5:9b"
-# strumenti per il modello locale: pochi e chiari (i modelli piccoli si confondono con troppe scelte)
-OLLAMA_TOOLS = ["leggi_turni", "chi_e_in_piu", "disponibilita", "assegna_turno", "scambia_turni", "segna_attivita",
-                "aggiungi_desiderata", "aggiungi_assenza", "aggiungi_extra", "leggi_griglia", "imposta_griglia",
-                "controlla_regole", "genera_turni", "statistiche", "leggi_allegato", "elenca_desiderata_assenze", "rimuovi_voce",
-                "aggiungi_medico", "modifica_profilo"]
-OLLAMA_HINT = ("Pylo usa Ollama, l'intelligenza artificiale che gira su questo computer. "
-               "Pylo lo installa, lo avvia e scarica il modello da solo: l'avanzamento è in ⚙️ Impostazioni → Assistente.")
-
-
-def ollama_req(path, body=None, timeout=600, base=OLLAMA_URL):
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(base.rstrip("/") + path, data=data, method="POST" if data is not None else "GET",
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8") or "{}")
-
-
-def ollama_status(settings):
-    base = settings.get("ollamaUrl") or OLLAMA_URL
-    model = settings.get("ollamaModel") or OLLAMA_MODEL
-    try:
-        tags = ollama_req("/api/tags", timeout=4, base=base)
-        names = [m.get("name") for m in tags.get("models", [])]
-        have = any(n == model or n.split(":")[0] == model or n == model + ":latest" for n in names)
-        return {"running": True, "models": names, "model": model, "installed": have}
-    except Exception as e:  # noqa: BLE001
-        return {"running": False, "error": str(e), "model": model, "installed": False}
-
-
+OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+OPENAI_MODEL = "gpt-5.6-terra"
 MAX_ROUNDS = 14
 MAX_HISTORY = 40          # messaggi di storico mandati a Claude (la conversazione intera cresceva senza limite)
 
@@ -67,6 +37,23 @@ def _echo_blocks(blocks):
     out = [b for i, b in enumerate(blocks) if i > last or b.get("type") == "text"]
     out = [b for b in out if b.get("type") != "fallback"]
     return out or [{"type": "text", "text": "(nessuna risposta)"}]
+
+
+def _openai_req(key, body, timeout=300):
+    req = urllib.request.Request(OPENAI_URL, data=json.dumps(body).encode("utf-8"), method="POST",
+                                 headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8") or "{}")
+
+
+def _clean_openai(messages):
+    """Storico per OpenAI: limitato, parte da una domanda dell'utente, e ogni strumento chiamato ha il suo risultato."""
+    msgs = [m for m in messages if m.get("role") in ("user", "assistant", "tool")][-MAX_HISTORY:]
+    while msgs and msgs[0]["role"] != "user":
+        msgs = msgs[1:]
+    while msgs and (msgs[-1]["role"] != "assistant" or msgs[-1].get("tool_calls")):
+        msgs.pop()
+    return msgs
 
 
 def _clean_history(messages):
@@ -435,20 +422,20 @@ class Chat:
     def engine(self):
         st = self.svc.data["settings"]
         e = st.get("engine") or "auto"
-        if e == "auto":
-            return "claude" if st.get("apiKey") else "ollama"
+        if e not in ("openai", "claude"):        # «auto», oppure «ollama» delle versioni vecchie
+            return "claude" if st.get("apiKey") and not st.get("openaiKey") else "openai"
         return e
 
     def send(self, text, attachments):
         self.user_text = text or ""             # serve a capire se la generazione l'ha chiesta davvero l'utente
-        if self.engine() == "ollama":
-            return self.send_ollama(text, attachments)
+        if self.engine() == "openai":
+            return self.send_openai(text, attachments)
         import anthropic
 
         s = self.svc
         key = s.data["settings"].get("apiKey")
         if not key:
-            return {"error": "Per usare Claude serve la chiave: aprila in ⚙️ Impostazioni → Assistente (oppure scegli Ollama, gratuito e sul computer)."}
+            return {"error": "Per usare Claude serve la chiave: aprila in ⚙️ Impostazioni → Assistente (oppure scegli OpenAI)."}
         self.changed = False
         chat = s.data["chat"]
         content, names = [], []
@@ -534,111 +521,106 @@ class Chat:
                 raise
             return client.messages.create(**kw)
 
-    # ------------------------------------------------------------ Ollama (modello locale)
-    def send_ollama(self, text, attachments):
+    # ------------------------------------------------------------ OpenAI (via Internet, chiave dell'utente)
+    def send_openai(self, text, attachments):
         s = self.svc
         st = s.data["settings"]
-        base = st.get("ollamaUrl") or OLLAMA_URL
-        model = st.get("ollamaModel") or OLLAMA_MODEL
-        self.changed = False
+        key = (st.get("openaiKey") or "").strip()
         chat = s.data["chat"]
-        if ollama_setup.busy():
-            return self._fail(chat, "Sto ancora preparando Ollama sul computer (" + (ollama_setup.status().get("message") or "…")
-                              + "). Quando ha finito ti rispondo: riprova tra qualche minuto.")
-        hist = chat.setdefault("ollama", [])
-        parts, names, images = [], [], []
+        if not key:
+            return {"error": "Per usare OpenAI serve la chiave: inseriscila in ⚙️ Impostazioni → Assistente."}
+        model = st.get("openaiModel") or OPENAI_MODEL
+        self.changed = False
+        parts, names, notes = [], [], []
         for att in attachments or []:
             meta, raw, txt = s.save_attachment(att["name"], att["b64"])
             names.append(meta["name"])
-            if meta["ext"] in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
-                images.append(base64.b64encode(raw).decode())
-                parts.append(f"(Immagine allegata: {meta['name']}, id {meta['id']}. Se il modello non legge le immagini, chiedi all'utente di scrivere i dati o di mandare un Excel/PDF.)")
+            ext = meta["ext"]
+            mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}.get(ext)
+            if mime and len(raw) <= 15_000_000:
+                parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(raw).decode()}"}})
+                notes.append(f"(Allegato immagine: {meta['name']}, id {meta['id']})")
+            elif ext == ".pdf" and len(raw) <= 24_000_000:
+                parts.append({"type": "file", "file": {"filename": meta["name"],
+                                                       "file_data": "data:application/pdf;base64," + base64.b64encode(raw).decode()}})
+                notes.append(f"(Allegato PDF: {meta['name']}, id {meta['id']})")
             elif txt is not None:
-                parts.append(f"(Allegato: {meta['name']}, id {meta['id']}. Anteprima; per leggerlo tutto usa leggi_allegato.)\n{txt[:3000]}")
+                notes.append(f"(Allegato: {meta['name']}, id {meta['id']}. Anteprima del contenuto; per leggerlo tutto usa leggi_allegato.)\n{txt[:4000]}")
             else:
-                parts.append(f"(Allegato {meta['name']} non leggibile come testo, id {meta['id']})")
+                notes.append(f"(Allegato {meta['name']} non leggibile o troppo grande, id {meta['id']})")
         today = dt.date.today()
-        parts.append(f"[Oggi è {_fmt_day(today)} ({today.isoformat()}).]\n{text or '(vedi allegati)'}")
-        user = {"role": "user", "content": "\n\n".join(parts)}
-        if images:
-            user["images"] = images
+        body_text = "\n\n".join(notes + [f"[Oggi è {_fmt_day(today)} ({today.isoformat()}).]\n{text or '(vedi allegati)'}"])
+        user = {"role": "user", "content": parts + [{"type": "text", "text": body_text}] if parts else body_text}
+        # nello storico si tiene solo il testo (le foto e i PDF costerebbero a ogni messaggio)
+        user_hist = {"role": "user", "content": body_text}
         chat["display"].append({"role": "user", "text": text, "attachments": names, "at": dt.datetime.now().isoformat(timespec="minutes")})
-        # storia recente (i modelli locali hanno meno memoria): ultimi messaggi, senza iniziare da un risultato di strumento
-        recent = [m for m in hist if m.get("role") in ("user", "assistant") and not m.get("tool_calls") and m.get("content")][-10:]
-        while recent and recent[0].get("role") != "user":
-            recent = recent[1:]
-        msgs = recent + [user]
+        hist = _clean_openai(chat.get("openai") or [])
+        msgs = hist + [user]
         tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}}
-                 for t in _tools() if t["name"] in OLLAMA_TOOLS]
-        docs = ", ".join(f'{d["initials"]} = {d["name"]}' for d in s.data["doctors"] if d.get("active", True))
-        acts = ", ".join(x["name"] for x in (st.get("activities") or core.DEFAULT_ACTIVITIES))
-        system = SYSTEM + f"""
-
-Medici del reparto: {docs}.
-Attività della mattina assegnabili: {acts}.
-Quale strumento usare:
-- chi lavora, chi fa le notti, che turni ci sono in certi giorni -> leggi_turni (con dal/al in formato AAAA-MM-GG);
-- chi è libero / in più un giorno -> chi_e_in_piu;
-- mettere un medico in un turno (Settore, Pomeriggio, Notte, Festivo, RESPO) -> assegna_turno;
-- dare un'attività (es. Consulenza, Ambulatorio) a un medico -> segna_attivita (MAI assegna_turno);
-- ferie o assenze -> aggiungi_assenza; preferenze -> aggiungi_desiderata; turni in altri ospedali -> aggiungi_extra.
-Rispondi sempre in italiano, in modo breve. Per agire chiama gli strumenti, non descrivere le chiamate a parole.
-Non generare mai i turni (genera_turni) se l'utente non lo chiede esplicitamente: dopo aver letto o salvato la griglia guardie fermati e aspetta il suo comando.
-Non dire di aver fatto una modifica se non hai chiamato lo strumento. Copia date e giorni della settimana dai risultati degli strumenti, non calcolarli."""
+                 for t in _tools()]
         actions, final = [], ""
         try:
             for _ in range(MAX_ROUNDS):
-                r = ollama_req("/api/chat", {"model": model, "messages": [{"role": "system", "content": system}] + msgs, "tools": tools,
-                                             "stream": False, "think": False, "options": {"temperature": 0.1, "num_ctx": int(st.get("ollamaCtx") or 16384)}}, timeout=900, base=base)
-                m = r.get("message") or {}
-                calls = m.get("tool_calls") or _calls_in_text(m.get("content") or "")
+                r = _openai_req(key, {"model": model, "messages": [{"role": "developer", "content": SYSTEM}] + msgs,
+                                      "tools": tools, "max_completion_tokens": 16000})
+                choice = (r.get("choices") or [{}])[0]
+                m = choice.get("message") or {}
+                calls = m.get("tool_calls") or []
                 msgs.append({"role": "assistant", "content": m.get("content") or "", **({"tool_calls": calls} if calls else {})})
+                if m.get("refusal"):
+                    final = m["refusal"]
+                    break
                 if not calls:
                     final = (m.get("content") or "").strip()
                     break
                 for c in calls:
                     fn = c.get("function") or {}
-                    name, args = fn.get("name"), fn.get("arguments") or {}
-                    if isinstance(args, str):
-                        try:
-                            args = json.loads(args)
-                        except ValueError:
-                            args = {}
+                    name = fn.get("name")
                     try:
-                        out = self.run_tool(name, args)
+                        args = json.loads(fn.get("arguments") or "{}")
+                    except ValueError:
+                        args = {}
+                    try:
+                        out = str(self.run_tool(name, args))
                         actions.append({"tool": name, "input": args, "ok": True})
                     except Exception as e:  # noqa: BLE001
                         out = f"Errore: {e}"
                         actions.append({"tool": name, "input": args, "ok": False, "error": str(e)})
-                    out = str(out)
-                    msgs.append({"role": "tool", "tool_name": name,
-                                 "content": out[:6000] + ("\n…(risultato troncato: chiedi un periodo più corto)" if len(out) > 6000 else "")})
+                    msgs.append({"role": "tool", "tool_call_id": c.get("id"), "content": out})
             else:
                 final = "Ho fatto molti passaggi e mi sono fermato: dimmi se devo continuare."
         except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", "ignore")
-            if e.code == 404 or "not found" in body.lower():
-                ollama_setup.ensure(st, force=True)
-                return self._fail(chat, f"Il modello {model} non è ancora sul computer: ho iniziato a scaricarlo da solo (alcuni GB, una volta sola). "
-                                        "L'avanzamento è in ⚙️ Impostazioni → Assistente. Riprova quando ha finito.")
-            if "context length" in body.lower() or "prompt is longer" in body.lower():
-                chat["ollama"] = []            # la conversazione era diventata troppo lunga per il modello: si riparte puliti
-                return self._fail(chat, "Il testo era troppo lungo per l'assistente sul computer (Ollama), così ho svuotato la sua memoria "
-                                        "della conversazione: riprova pure.\n\nPer i file Excel dei turni non serve l'assistente: "
-                                        "in 🛡️ Griglia guardie usa «📊 Carica il file Excel dei turni» (legge solo le notti del reparto), "
-                                        "in 📂 Storico Excel caricalo per avere anche turni e assenze.")
-            return self._fail(chat, f"Ollama ha risposto con un errore ({e.code}): {body[:200]}")
+            raw = e.read().decode("utf-8", "ignore")
+            try:
+                err = json.loads(raw).get("error") or {}
+            except ValueError:
+                err = {"message": raw[:300]}
+            code, detail = err.get("code") or err.get("type") or "", err.get("message") or raw[:300]
+            if e.code == 401:
+                return self._fail(chat, "La chiave di OpenAI non è valida. Controllala in ⚙️ Impostazioni.")
+            if code == "insufficient_quota" or "quota" in detail.lower() or "billing" in detail.lower():
+                return self._fail(chat, "Sulla chiave di OpenAI non c'è più credito: va ricaricato su platform.openai.com → Billing.")
+            if e.code == 429:
+                return self._fail(chat, "Troppe richieste in poco tempo: riprova tra un minuto.")
+            if code == "model_not_found" or (e.code in (400, 404) and "model" in detail.lower()):
+                return self._fail(chat, f"Il modello «{model}» non è disponibile con questa chiave: cambialo in ⚙️ Impostazioni → Assistente.\n\nDettaglio: {detail}")
+            if e.code == 400 and hist and not getattr(self, "_retrying", False):
+                chat["openai"] = []            # lo storico non andava: si riparte puliti e si riprova una volta
+                chat["display"].pop()
+                self._retrying = True
+                try:
+                    return self.send_openai(text, attachments)
+                finally:
+                    self._retrying = False
+            return self._fail(chat, f"OpenAI ha risposto con un errore ({e.code}): {detail}")
         except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
-            ollama_setup.ensure(st, force=True)
-            return self._fail(chat, "Ollama non era pronto: lo sto installando e avviando da solo, poi scarico il modello. "
-                                    "L'avanzamento è in ⚙️ Impostazioni → Assistente. Riprova tra qualche minuto.")
-        chat["ollama"] = (hist + [m for m in msgs[len(recent):] if m.get("role") == "user" and "images" not in m]
-                          + [{"role": "assistant", "content": final or "Fatto."}])[-30:]
+            return self._fail(chat, "Non riesco a collegarmi a Internet. Controlla la connessione e riprova.")
+        chat["openai"] = (hist + [user_hist] + msgs[len(hist) + 1:])[-80:]
         chat["display"].append({"role": "assistant", "text": final or "Fatto.", "actions": actions,
                                 "at": dt.datetime.now().isoformat(timespec="minutes")})
         s.store.save()
         return {"reply": final, "actions": actions, "changed": self.changed}
 
     def reset(self):
-        self.svc.data["chat"] = {"messages": [], "display": [], "ollama": []}
+        self.svc.data["chat"] = {"messages": [], "display": [], "openai": []}
         self.svc.store.save()

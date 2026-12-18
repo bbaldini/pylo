@@ -28,7 +28,7 @@ jobs:
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed --name Pylo
           --icon app/static/icon.ico --paths app --add-data "app/static;static" --add-data "app/hub/static;hub/static"
-          --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io --hidden-import ollama_setup --hidden-import mobile --hidden-import hub.hub --hidden-import hub.pdf --hidden-import hub.archivio --hidden-import archivio_sync --hidden-import truststore
+          --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io --hidden-import mobile --hidden-import hub.hub --hidden-import hub.pdf --hidden-import hub.archivio --hidden-import archivio_sync --hidden-import truststore
           --collect-submodules anthropic --collect-submodules webview app/main.py
       - uses: actions/upload-artifact@v4
         with:
@@ -53,7 +53,7 @@ jobs:
         run: >
           pyinstaller --noconfirm --clean --onefile --name Pylo --exclude-module webview
           --paths app --add-data "app/static:static" --add-data "app/hub/static:hub/static"
-          --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io --hidden-import ollama_setup --hidden-import mobile --hidden-import hub.hub --hidden-import hub.pdf --hidden-import hub.archivio --hidden-import archivio_sync
+          --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io --hidden-import mobile --hidden-import hub.hub --hidden-import hub.pdf --hidden-import hub.archivio --hidden-import archivio_sync
           --collect-submodules anthropic app/main.py
       - name: Pacchetto
         run: |
@@ -93,7 +93,7 @@ jobs:
           pyinstaller --noconfirm --clean --windowed --name "Pylo"
           --icon app/static/icon.png --osx-bundle-identifier it.medicinad.pylo
           --paths app --add-data "app/static:static" --add-data "app/hub/static:hub/static"
-          --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io --hidden-import ollama_setup --hidden-import mobile --hidden-import hub.hub --hidden-import hub.pdf --hidden-import hub.archivio --hidden-import archivio_sync
+          --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io --hidden-import mobile --hidden-import hub.hub --hidden-import hub.pdf --hidden-import hub.archivio --hidden-import archivio_sync
           --collect-submodules anthropic --collect-submodules webview app/main.py
       - name: Comprimi
         run: ditto -c -k --keepParent "dist/Pylo.app" "Pylo-mac-${{ matrix.arch }}.zip"

@@ -22,7 +22,7 @@ import urllib.request
 import core
 
 LOCAL_TOP = {"undo", "chat", "attachments", "mobileOutbox"}
-LOCAL_SETTINGS = {"apiKey", "model", "engine", "ollamaModel", "ollamaUrl", "ollamaAuto", "guideSeen", "archive", "mobile", "hubSetup"}
+LOCAL_SETTINGS = {"apiKey", "model", "engine", "openaiKey", "openaiModel", "ollamaModel", "ollamaUrl", "ollamaAuto", "guideSeen", "archive", "mobile", "hubSetup"}
 SHARED_MOBILE = ("months", "responsabile")      # i mesi pubblicati e il responsabile valgono per tutti
 MISSING = object()
 DATA_VERSION = core.default_data()["version"]

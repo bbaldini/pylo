@@ -136,7 +136,8 @@ def default_data():
         "desiderata": [],
         "settings": {
             "apiKey": "", "model": "claude-opus-5-5",
-            "engine": "auto", "ollamaModel": "qwen3.5:9b", "ollamaUrl": "http://127.0.0.1:11434",
+            "openaiKey": "", "openaiModel": "gpt-5.6-terra",
+            "engine": "auto",
             "holidaysAsSunday": True, "patronDay": "10-04", "extraHolidays": [],
             "rest": copy.deepcopy(DEFAULT_REST),
             "historyWeight": 1.0, "reportoContinuity": 1.0, "continuityDays": 3, "respoPreference": 1.0,
@@ -160,6 +161,11 @@ def migrate(d):
     for k, v in DEFAULT_REST.items():
         d["settings"]["rest"].setdefault(k, list(v))
     d["settings"].pop("sundayIncludesNight", None)
+    for k in ("ollamaModel", "ollamaUrl", "ollamaAuto", "ollamaCtx"):      # Ollama tolto dalla 1.5.0
+        d["settings"].pop(k, None)
+    if d["settings"].get("engine") == "ollama":
+        d["settings"]["engine"] = "auto"
+    d.get("chat", {}).pop("ollama", None)
     if not d["settings"].get("activities"):
         d["settings"]["activities"] = copy.deepcopy(DEFAULT_ACTIVITIES)
     for doc in d["doctors"]:
