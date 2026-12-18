@@ -43,6 +43,57 @@ def ollama_status(settings):
 
 
 MAX_ROUNDS = 14
+MAX_HISTORY = 40          # messaggi di storico mandati a Claude (la conversazione intera cresceva senza limite)
+
+
+def _api_message(e):
+    try:
+        return (e.body or {}).get("error", {}).get("message") or str(e)
+    except AttributeError:
+        return str(e)
+
+
+def _after_fallback(blocks):
+    """I blocchi dopo l'ultimo «fallback» (il cambio di modello): quelli prima, tranne il testo, non valgono più."""
+    t = [getattr(b, "type", None) if not isinstance(b, dict) else b.get("type") for b in blocks]
+    last = max((i for i, x in enumerate(t) if x == "fallback"), default=-1)
+    return blocks[last + 1:]
+
+
+def _echo_blocks(blocks):
+    """Il turno dell'assistente da rimandare: niente blocchi «fallback» né strumenti/ragionamenti prima del cambio di modello
+    (così la richiesta dopo è valida anche senza la beta del ripiego)."""
+    last = max((i for i, b in enumerate(blocks) if b.get("type") == "fallback"), default=-1)
+    out = [b for i, b in enumerate(blocks) if i > last or b.get("type") == "text"]
+    out = [b for b in out if b.get("type") != "fallback"]
+    return out or [{"type": "text", "text": "(nessuna risposta)"}]
+
+
+def _clean_history(messages):
+    """Storico valido per l'API: senza blocchi vuoti o «fallback», limitato, e che parte da una domanda dell'utente."""
+    msgs = []
+    for m in messages or []:
+        c = m.get("content")
+        if isinstance(c, list):
+            c = [b for b in c if isinstance(b, dict) and b.get("type") != "fallback"
+                 and not (b.get("type") == "text" and not (b.get("text") or "").strip())]
+            if not c:
+                continue
+        elif not c:
+            continue
+        msgs.append({"role": m["role"], "content": c})
+    msgs = msgs[-MAX_HISTORY:]
+
+    def plain_user(m):
+        c = m["content"]
+        return m["role"] == "user" and (isinstance(c, str) or not any(b.get("type") == "tool_result" for b in c))
+    while msgs and not plain_user(msgs[0]):
+        msgs = msgs[1:]
+    # l'ultimo turno salvato deve finire con l'assistente, e ogni strumento chiamato deve avere il suo risultato
+    while msgs and (msgs[-1]["role"] != "assistant" or (isinstance(msgs[-1]["content"], list)
+                                                         and any(b.get("type") == "tool_use" for b in msgs[-1]["content"]))):
+        msgs.pop()
+    return msgs
 
 SYSTEM = """Sei Pylo, l'assistente dell'app Pylo per i turni della Medicina D (10° piano Ala Lunga, Ospedale Maggiore, AUSL di Bologna).
 Aiuti il medico responsabile che organizza i turni (non è un esperto di computer): rispondi in italiano, con frasi brevi, chiare e cordiali.
@@ -93,7 +144,7 @@ def _tools():
          "input_schema": {"type": "object", "properties": {
              "medico": DOC, "dal": D, "al": D,
              "tipo": {"type": "string", "enum": ["libero", "vorrei", "non_vorrei"], "description": "libero = vuole il giorno libero; vorrei / non_vorrei = un certo turno"},
-             "turno": {"type": "string", "enum": core.ORDER + ["N", "F", "P", "any"], "description": "N = qualsiasi notte, F = qualsiasi festivo, P = qualsiasi pomeriggio"},
+             "turno": {"type": "string", "enum": core.ORDER + ["N", "F", "any"], "description": "N = qualsiasi notte, F = qualsiasi festivo, P = qualsiasi pomeriggio"},
              "vincolante": {"type": "boolean", "description": "true se è un vincolo, false se è una preferenza"},
              "nota": {"type": "string"}}, "required": ["medico", "dal", "tipo"]}},
         {"name": "aggiungi_assenza", "description": "Registra ferie, malattia, congresso o altra assenza.",
@@ -367,10 +418,13 @@ class Chat:
     def _content_for_attachment(self, meta, raw, text):
         ext = meta["ext"]
         mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}.get(ext)
+        if mime and len(raw) > 3_700_000:      # oltre ~5 MB in base64 Claude rifiuta l'immagine
+            return [{"type": "text", "text": f"(Allegata l'immagine {meta['name']}, id {meta['id']}, ma è troppo grande per leggerla: "
+                                             "chiedi all'utente di mandarla più piccola, come screenshot, o come Excel/PDF.)"}]
         if mime:
             return [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(raw).decode()}},
                     {"type": "text", "text": f"(Allegato immagine: {meta['name']}, id {meta['id']})"}]
-        if ext == ".pdf":
+        if ext == ".pdf" and len(raw) <= 24_000_000:
             return [{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": base64.b64encode(raw).decode()}},
                     {"type": "text", "text": f"(Allegato PDF: {meta['name']}, id {meta['id']})"}]
         if text is not None:
@@ -404,7 +458,7 @@ class Chat:
             names.append(meta["name"])
         today = dt.date.today()
         content.append({"type": "text", "text": f"[Oggi è {_fmt_day(today)} ({today.isoformat()}).]\n{text or '(vedi allegati)'}"})
-        msgs = chat["messages"] + [{"role": "user", "content": content}]
+        msgs = _clean_history(chat["messages"]) + [{"role": "user", "content": content}]
         chat["display"].append({"role": "user", "text": text, "attachments": names, "at": dt.datetime.now().isoformat(timespec="minutes")})
         client = anthropic.Anthropic(api_key=key, max_retries=3)
         model = s.data["settings"].get("model") or MODEL_DEFAULT
@@ -412,14 +466,14 @@ class Chat:
         try:
             for _ in range(MAX_ROUNDS):
                 resp = self._call(client, model, msgs)
-                blocks = [b.model_dump(mode="json", by_alias=True, exclude_none=True) for b in resp.content]
+                blocks = _echo_blocks([b.model_dump(mode="json", by_alias=True, exclude_none=True) for b in resp.content])
                 msgs.append({"role": "assistant", "content": blocks})
                 if resp.stop_reason == "refusal":
                     final = "Mi dispiace, non posso aiutare con questa richiesta."
                     break
                 if resp.stop_reason == "pause_turn":
                     continue
-                uses = [b for b in resp.content if b.type == "tool_use"]
+                uses = [b for b in _after_fallback(resp.content) if b.type == "tool_use"]
                 texts = [b.text for b in resp.content if b.type == "text" and b.text.strip()]
                 if not uses:
                     final = "\n\n".join(texts)
@@ -442,8 +496,21 @@ class Chat:
             return self._fail(chat, "Troppe richieste in poco tempo: riprova tra un minuto.")
         except anthropic.APIConnectionError:
             return self._fail(chat, "Non riesco a collegarmi a Internet. Controlla la connessione e riprova.")
+        except anthropic.BadRequestError as e:
+            detail = _api_message(e)
+            if chat["messages"] and not getattr(self, "_retrying", False):
+                # la richiesta non andava: di solito è lo storico della conversazione; si riparte puliti e si riprova una volta
+                chat["messages"] = []
+                chat["display"].pop()
+                self._retrying = True
+                try:
+                    return self.send(text, attachments)
+                finally:
+                    self._retrying = False
+            return self._fail(chat, "Claude non ha accettato la richiesta (errore 400). Se hai allegato un file molto grande, "
+                                    f"prova con uno più piccolo o con un Excel/PDF.\n\nDettaglio: {detail}")
         except anthropic.APIStatusError as e:
-            return self._fail(chat, f"Errore del servizio ({e.status_code}). Riprova tra poco.")
+            return self._fail(chat, f"Errore del servizio ({e.status_code}): {_api_message(e)}. Riprova tra poco.")
         chat["messages"] = msgs
         chat["display"].append({"role": "assistant", "text": final, "actions": actions,
                                 "at": dt.datetime.now().isoformat(timespec="minutes")})
@@ -497,7 +564,7 @@ class Chat:
             user["images"] = images
         chat["display"].append({"role": "user", "text": text, "attachments": names, "at": dt.datetime.now().isoformat(timespec="minutes")})
         # storia recente (i modelli locali hanno meno memoria): ultimi messaggi, senza iniziare da un risultato di strumento
-        recent = hist[-24:]
+        recent = [m for m in hist if m.get("role") in ("user", "assistant") and not m.get("tool_calls") and m.get("content")][-10:]
         while recent and recent[0].get("role") != "user":
             recent = recent[1:]
         msgs = recent + [user]
@@ -522,7 +589,7 @@ Non dire di aver fatto una modifica se non hai chiamato lo strumento. Copia date
         try:
             for _ in range(MAX_ROUNDS):
                 r = ollama_req("/api/chat", {"model": model, "messages": [{"role": "system", "content": system}] + msgs, "tools": tools,
-                                             "stream": False, "think": False, "options": {"temperature": 0.1, "num_ctx": int(st.get("ollamaCtx") or 8192)}}, timeout=900, base=base)
+                                             "stream": False, "think": False, "options": {"temperature": 0.1, "num_ctx": int(st.get("ollamaCtx") or 16384)}}, timeout=900, base=base)
                 m = r.get("message") or {}
                 calls = m.get("tool_calls") or _calls_in_text(m.get("content") or "")
                 msgs.append({"role": "assistant", "content": m.get("content") or "", **({"tool_calls": calls} if calls else {})})
@@ -543,7 +610,9 @@ Non dire di aver fatto una modifica se non hai chiamato lo strumento. Copia date
                     except Exception as e:  # noqa: BLE001
                         out = f"Errore: {e}"
                         actions.append({"tool": name, "input": args, "ok": False, "error": str(e)})
-                    msgs.append({"role": "tool", "tool_name": name, "content": str(out)[:5000]})
+                    out = str(out)
+                    msgs.append({"role": "tool", "tool_name": name,
+                                 "content": out[:6000] + ("\n…(risultato troncato: chiedi un periodo più corto)" if len(out) > 6000 else "")})
             else:
                 final = "Ho fatto molti passaggi e mi sono fermato: dimmi se devo continuare."
         except urllib.error.HTTPError as e:
@@ -563,7 +632,8 @@ Non dire di aver fatto una modifica se non hai chiamato lo strumento. Copia date
             ollama_setup.ensure(st, force=True)
             return self._fail(chat, "Ollama non era pronto: lo sto installando e avviando da solo, poi scarico il modello. "
                                     "L'avanzamento è in ⚙️ Impostazioni → Assistente. Riprova tra qualche minuto.")
-        chat["ollama"] = (hist + msgs[len(recent):])[-60:]
+        chat["ollama"] = (hist + [m for m in msgs[len(recent):] if m.get("role") == "user" and "images" not in m]
+                          + [{"role": "assistant", "content": final or "Fatto."}])[-30:]
         chat["display"].append({"role": "assistant", "text": final or "Fatto.", "actions": actions,
                                 "at": dt.datetime.now().isoformat(timespec="minutes")})
         s.store.save()
