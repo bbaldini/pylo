@@ -174,7 +174,8 @@ class ArchiveSync:
                 msg = None
             raise ValueError(msg or f"Pylo Hub ha risposto {e.code}") from None
         except urllib.error.URLError as e:
-            raise ValueError(f"Server non raggiungibile ({e.reason})") from None
+            from mobile import net_error
+            raise ValueError(net_error(e)) from None
 
     def info(self):
         """Cosa c'è sul server, per la scelta iniziale."""

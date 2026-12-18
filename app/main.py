@@ -30,6 +30,16 @@ if getattr(sys, "frozen", False) and sys.platform != "win32" and not os.environ.
     except Exception:  # noqa: BLE001
         pass
 
+if sys.platform == "win32":
+    # Le reti degli ospedali spesso ispezionano l'HTTPS con un certificato aziendale installato in Windows.
+    # Python da solo non lo riconosce (CERTIFICATE_VERIFY_FAILED: self-signed certificate in certificate chain):
+    # con truststore i controlli dei certificati li fa Windows, come Edge e Chrome.
+    try:
+        import truststore
+        truststore.inject_into_ssl()
+    except Exception:  # noqa: BLE001
+        pass
+
 import server  # noqa: E402
 
 

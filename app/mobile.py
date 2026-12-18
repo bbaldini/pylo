@@ -171,6 +171,8 @@ class Mobile:
             except Exception:  # noqa: BLE001
                 msg = None
             raise ValueError(msg or f"Pylo Hub ha risposto {e.code}") from None
+        except urllib.error.URLError as e:
+            raise ValueError(net_error(e)) from None
 
     # ------------------------------------------------------------ cosa vedono i telefoni
     def doctors_payload(self):
@@ -596,3 +598,13 @@ class Mobile:
                 "open": open_n, "pending": self.pending() if c["enabled"] else [], "port": c["port"], "local": not c["hubUrl"], "hubUrl": c["hubUrl"],
                 "hubSetup": self.data["settings"].get("hubSetup"), "builtinHub": bool(builtin_hub()),
                 "hasData": bool(self.data["assignments"])}
+
+
+def net_error(e):
+    """Messaggio comprensibile per un errore di rete verso Pylo Hub."""
+    reason = getattr(e, "reason", e)
+    if "CERTIFICATE_VERIFY_FAILED" in str(reason):
+        return ("La rete di questo computer controlla le connessioni sicure con un proprio certificato "
+                "e Pylo non riesce a verificarlo. Chiedi all'informatica se il certificato della rete è "
+                f"installato in Windows ({reason})")
+    return f"Server non raggiungibile ({reason})"

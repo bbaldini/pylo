@@ -28,7 +28,7 @@ jobs:
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed --name Pylo
           --icon app/static/icon.ico --paths app --add-data "app/static;static" --add-data "app/hub/static;hub/static"
-          --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io --hidden-import ollama_setup --hidden-import mobile --hidden-import hub.hub --hidden-import hub.pdf --hidden-import hub.archivio --hidden-import archivio_sync
+          --hidden-import server --hidden-import core --hidden-import service --hidden-import chat --hidden-import excel_io --hidden-import ollama_setup --hidden-import mobile --hidden-import hub.hub --hidden-import hub.pdf --hidden-import hub.archivio --hidden-import archivio_sync --hidden-import truststore
           --collect-submodules anthropic --collect-submodules webview app/main.py
       - uses: actions/upload-artifact@v4
         with:
