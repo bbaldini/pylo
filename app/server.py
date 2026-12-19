@@ -18,7 +18,7 @@ from archivio_sync import ArchiveSync
 from mobile import Mobile
 from service import Service
 
-VERSION = "1.5.2"          # da tenere uguale al tag della release (vX.Y.Z)
+VERSION = "1.6.0"          # da tenere uguale al tag della release (vX.Y.Z)
 BROWSER_MODE = False
 WEB = None                 # Pylo nel browser sul server (NAS): web.Web, con accesso e sessioni
 LAST_PING = 0.0
@@ -45,6 +45,10 @@ def data_dir():
 
 
 def documents_dir():
+    if WEB:                                   # sul server: file di passaggio, si cancellano appena scaricati
+        out = os.path.join(WEB.dir, "esportazioni")
+        os.makedirs(out, exist_ok=True)
+        return out
     home = os.path.expanduser("~")
     for name in ("Documents", "Documenti"):
         p = os.path.join(home, name)

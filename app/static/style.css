@@ -38,7 +38,7 @@ h3 { font-size: 15px; margin: 0 0 8px; color: var(--green-dark); text-transform:
 .badge:empty { display: none; }
 .side-chat { margin-top: 10px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 2px dashed var(--green-line); border-radius: var(--r); background: var(--green-soft); color: var(--green-deep); font-weight: 600; }
 .side-chat:hover { border-color: var(--green); }
-.mini-pylo { width: 46px; height: 30px; background: url(/pylo.svg) center/contain no-repeat; }
+.mini-pylo { width: 46px; height: 30px; background: url(pylo.svg) center/contain no-repeat; }
 .side-foot { margin-top: auto; font-size: 12px; color: var(--faint); padding: 8px 6px 0; }
 
 /* ---------- area principale */
@@ -320,3 +320,70 @@ table.plain td.low { font-weight: 700; background: var(--danger-soft); }
 .xtag { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .02em; padding: 1px 6px; border-radius: 8px; vertical-align: 1px; }
 .xtag.ist { background: #e3eefc; color: #1e4f99; border: 1px solid #b9d0f3; }
 .xtag.alp { background: #f3ecdf; color: #6e4a1f; border: 1px solid #dccbb0; }
+
+/* ---------- iPad e schermi touch (Pylo sul server) */
+html { -webkit-text-size-adjust: 100%; }
+body { min-height: 100dvh; }
+#main { height: 100dvh; }
+.sheet-wrap { max-height: calc(100dvh - 260px); }
+.modal { max-height: calc(100dvh - 40px); }
+.pop { max-height: calc(100dvh - 20px); overflow: auto; overscroll-behavior: contain; }
+#sidebar { padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+.topbar { padding-top: max(12px, env(safe-area-inset-top)); }
+@media (pointer: coarse) {
+  body { -webkit-tap-highlight-color: rgba(0, 163, 99, .15); }
+  button, .side-item, .sheet td.slot, .sheet td.nights, .free-chip, .night-item, .fest-item, .doc-tab, .tog { touch-action: manipulation; }
+  /* sull'iPad un campo sotto i 16px fa ingrandire la pagina quando lo tocchi */
+  input[type=text], input[type=date], input[type=number], input[type=password], select, textarea { font-size: 16px; padding: 10px 12px; }
+  .btn { padding: 10px 16px; min-height: 44px; }
+  .btn.small { padding: 6px 12px; min-height: 36px; }
+  .icon-btn, .month-nav button { width: 44px; height: 44px; }
+  .seg button { padding: 10px 16px; }
+  .pop .opt { padding: 11px 10px; min-height: 44px; }
+  .switch input { width: 24px; height: 24px; }
+  .side-item { padding: 13px 12px; }
+  .sheet td { height: 46px; }
+  .sheet.grid td { height: 40px; }
+  .tog { padding: 7px 10px; }
+  .days-pick label { padding: 8px 12px; }
+  .list-item { padding: 12px 4px; }
+  .page { -webkit-overflow-scrolling: touch; }
+}
+/* niente "hover" che resta acceso dopo un tocco */
+@media (hover: none) {
+  .side-item:not(.active):hover { background: transparent; }
+  .btn:hover { background: var(--surface); border-color: var(--border-strong); }
+  .btn.primary:hover { background: var(--green); border-color: var(--green); }
+  .btn.orange:hover { background: #f28c1e; border-color: #f28c1e; }
+  .btn.danger:hover { border-color: #e8b4ae; }
+  .btn.danger.on:hover { background: var(--danger); }
+  .icon-btn:hover, .month-nav button:hover { background: transparent; }
+  .drop:hover { border-color: var(--green-line); background: var(--green-soft); }
+  .free-chip:hover { background: #ffe58a; }
+  #pylo-fab:hover { transform: none; }
+  .issues li:hover { text-decoration: none; }
+}
+/* iPad in verticale: tabella dei turni con la colonna del giorno ferma */
+@media (max-width: 1100px) {
+  .page { padding: 14px 14px 100px; }
+  .topbar { padding-left: 14px; padding-right: 14px; }
+  .sheet td.date { position: sticky; left: 0; z-index: 1; background: #fff; }
+  .sheet tr.fest td.date { background: #eef8f2; }
+  .sheet th:first-child { position: sticky; left: 0; z-index: 3; }
+  .toolbar { gap: 8px; }
+  .month-nav .title { min-width: 140px; }
+}
+
+/* ---------- accesso (Pylo sul server) */
+.login-back { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: linear-gradient(160deg, var(--green-soft), #fff 60%); }
+.login-card { width: min(380px, 100%); background: #fff; border: 1px solid var(--border); border-radius: 18px; box-shadow: var(--shadow-lg); padding: 28px 26px; display: flex; flex-direction: column; gap: 12px; text-align: center; }
+.login-card h1 { margin: 0; font-size: 30px; }
+.login-card p { margin: 0; }
+.login-card input[type=password] { font-size: 18px; padding: 12px 14px; text-align: center; }
+.login-card .switch { justify-content: center; font-size: 14px; color: var(--dim); }
+.login-logo { width: 120px; height: 78px; margin: 0 auto; }
+.login-err { color: var(--danger); font-weight: 600; min-height: 1.2em; }
+.login-card .btn { justify-content: center; }
+body.web #pylo-fab, body.web #side-chat, body.web #chat { display: none !important; }   /* dal server niente chat */
+@media (max-width: 900px) { .side-foot { display: none; } .brand .ausl { margin-bottom: 0; } }
+@media (pointer: coarse) and (max-height: 900px) { .issues ul { max-height: 110px; } }

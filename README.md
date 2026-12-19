@@ -117,6 +117,28 @@ In Pylo: *Impostazioni → Pylo Mobile → Server per usarlo fuori casa* → ind
 I telefoni si sincronizzano con qualsiasi rete, anche a computer spento; le modifiche fatte in Pylo arrivano ai telefoni
 quando Pylo è aperto. Cambiando server, i telefoni vanno ricollegati con un nuovo codice.
 
+## Pylo sull'iPad (Pylo completo dal server)
+
+Sul server, accanto a Pylo Hub, gira lo stesso Pylo del computer (`app/web.py`): si apre dal browser all'indirizzo
+del Hub seguito da `/pylo/` (per esempio `https://pylo-hub.esempio.ts.net/pylo/`). Serve per fare i turni dall'iPad.
+
+- **Entrare**: una password sola (quella del responsabile), con «Ricordami» per 30 giorni. Dopo 5 tentativi sbagliati
+  bisogna aspettare (1, 2, 4… minuti, al massimo un'ora).
+- **Aggiungerlo alla Home dell'iPad**: in Safari *Condividi → Aggiungi alla schermata Home*; si apre come un'app.
+- **Stessi dati del computer**: lavora sull'archivio condiviso, quindi le modifiche fatte sull'iPad arrivano su Pylo nel
+  computer (e viceversa) in pochi secondi. Serve che l'archivio condiviso sia già stato caricato da un computer.
+- **Cosa non c'è dall'iPad**: la chat con Pylo, le impostazioni dei telefoni (Pylo Mobile), le chiavi API, la cartella dei dati.
+  Excel e backup si scaricano (sull'iPad: *Salva su File* o *Apri in Excel*).
+
+Sul server (Python 3.8 o più recente; `openpyxl`, `xlrd` e `pypdf` anche solo copiati in una cartella `lib`):
+```
+cd app && PYTHONPATH=../lib python3 web.py --data ../web-dati --set-password            # sceglie o cambia la password
+cd app && PYTHONPATH=../lib python3 web.py --data ../web-dati --hub http://127.0.0.1:8810 \
+         --key-file ../chiave --port 8811                                              # avvio
+tailscale funnel --bg --set-path=/pylo http://127.0.0.1:8811                           # /pylo → Pylo, / → Pylo Hub
+```
+Cambiare la password chiude tutte le sessioni aperte. Gli accessi (riusciti e sbagliati) finiscono nel log del server.
+
 ## Regole
 
 - Feriali (lun-ven): RESPO (solo LB, quando avanza), Settore 1, Settore 2 (8-14), Pomeriggio (14-20).

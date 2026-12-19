@@ -20,13 +20,60 @@ function h(tag, attrs, ...kids) {
   for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return el;
 }
+async function call(p, opts) {
+  for (let i = 0; ; i++) {
+    const r = await fetch(p, opts);
+    const j = await r.json();
+    if (r.status === 401 && j.login && i < 3) { await webLogin(); continue; }   // Pylo sul server: prima la password
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  }
+}
 const api = {
-  async get(p) { const r = await fetch(p); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; },
-  async post(p, b) {
-    const r = await fetch(p, { method: "POST", headers: { "Content-Type": "application/json", "X-Turni": "1" }, body: JSON.stringify(b || {}) });
-    const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j;
-  },
+  get: p => call(p),
+  post: (p, b) => call(p, { method: "POST", headers: { "Content-Type": "application/json", "X-Turni": "1" }, body: JSON.stringify(b || {}) }),
 };
+// Pylo sul server (iPad): schermata della password, una sola anche se più richieste la chiedono insieme
+let LOGIN = null;
+function webLogin() {
+  if (LOGIN) return LOGIN;
+  LOGIN = new Promise(done => {
+    const pw = h("input", { type: "password", autocomplete: "current-password", placeholder: "Password", enterkeyhint: "go" });
+    const keep = h("input", { type: "checkbox", checked: true });
+    const err = h("p", { class: "login-err" });
+    const btn = h("button", { class: "btn primary big", type: "submit" }, "Entra");
+    const form = h("form", { class: "login-card", onsubmit: async e => {
+      e.preventDefault();
+      btn.disabled = true; err.textContent = "";
+      try {
+        const r = await fetch("api/web/login", { method: "POST", headers: { "Content-Type": "application/json", "X-Turni": "1" },
+          body: JSON.stringify({ password: pw.value, remember: keep.checked }) });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || r.statusText);
+        back.remove(); LOGIN = null; done();
+      } catch (ex) { err.textContent = ex.message; pw.select(); } finally { btn.disabled = false; }
+    } },
+      h("img", { src: "pylo.svg", alt: "", class: "login-logo" }),
+      h("h1", {}, "Pylo"), h("p", { class: "muted" }, "Turni della Medicina D"),
+      pw, h("label", { class: "switch" }, keep, h("span", {}, "Ricordami su questo iPad (30 giorni)")), err, btn);
+    const back = h("div", { class: "login-back" }, form);
+    document.body.append(back);
+    setTimeout(() => pw.focus(), 50);
+  });
+  return LOGIN;
+}
+// file pronto: sul computer è già salvato (r.path); dal browser arriva qui e si scarica
+function saveFile(r, what) {
+  if (!r.b64) { toast(`${what} salvato in: ${r.path}`); return; }
+  const bin = atob(r.b64), buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([buf], { type: r.download.endsWith(".json") ? "application/json" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  const a = h("a", { href: url, download: r.download, style: { display: "none" } });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast(`${what} scaricato: ${r.download}`);
+}
+const WEBMODE = () => !!(S && S.web);
 function toast(msg, err) {
   const t = h("div", { class: "toast" + (err ? " err" : "") }, msg);
   $("#toast-root").append(t); setTimeout(() => t.remove(), err ? 6000 : 3500);
@@ -92,15 +139,16 @@ try { Object.assign(UI, JSON.parse(localStorage.getItem("turni.ui") || "{}"), { 
 const saveUI = () => { try { localStorage.setItem("turni.ui", JSON.stringify({ view: UI.view, doc: UI.doc })); } catch (e) { /* niente */ } };
 
 async function load() {
-  S = await api.get("/api/state");
+  S = await api.get("api/state");
   SL = S.slotLabel || SL;
   for (const k of Object.keys(STATS)) delete STATS[k];
   for (const k of Object.keys(HOL)) delete HOL[k];
   $("#des-n").textContent = S.desiderata.filter(w => w.to >= iso(now)).length || "";
-  $("#side-foot").textContent = `${S.doctors.filter(d => d.active).length} medici · ${S.archive && S.archive.enabled ? "archivio condiviso" : "dati salvati sul PC"} · Pylo v${S.version || "?"}`;
+  $("#side-foot").textContent = `${S.doctors.filter(d => d.active).length} medici · ${WEBMODE() ? "Pylo sul server" : S.archive && S.archive.enabled ? "archivio condiviso" : "dati salvati sul PC"} · Pylo v${S.version || "?"}`;
+  document.body.classList.toggle("web", WEBMODE());
 }
-async function hol(year) { if (!HOL[year]) HOL[year] = await api.get("/api/holidays?year=" + year); return HOL[year]; }
-async function stats(year) { if (!STATS[year]) STATS[year] = await api.get("/api/stats?year=" + year); return STATS[year]; }
+async function hol(year) { if (!HOL[year]) HOL[year] = await api.get("api/holidays?year=" + year); return HOL[year]; }
+async function stats(year) { if (!STATS[year]) STATS[year] = await api.get("api/stats?year=" + year); return STATS[year]; }
 const docById = id => S.doctors.find(d => d.id === id);
 const surname = d => (d ? d.name.trim().split(/\s+/).pop().toUpperCase() : "");   // come nel foglio del reparto: BALDINI
 const nm = id => { const d = docById(id); return d ? surname(d) : id; };
@@ -165,7 +213,7 @@ async function renderTurni(view) {
   const from = yearView ? `${y}-01-01` : iso(new Date(y, m, 1));
   const to = yearView ? `${y}-12-31` : iso(monthEnd(y, m));
   const H = { ...(await hol(y)), ...(await hol(y + 1)) };
-  const [issues, rest] = await Promise.all([api.get(`/api/validate?from=${from}&to=${to}`), api.get(`/api/rest?from=${from}&to=${to}`)]);
+  const [issues, rest] = await Promise.all([api.get(`api/validate?from=${from}&to=${to}`), api.get(`api/rest?from=${from}&to=${to}`)]);
   const issueMap = {};
   for (const i of issues) { const k = i.date + "|" + i.slot; if (!issueMap[k] || i.level === "error") issueMap[k] = i; }
   const periodName = yearView ? `l'anno ${y}` : `${MONTHS[m].toLowerCase()} ${y}`;
@@ -177,9 +225,9 @@ async function renderTurni(view) {
   const genBtn = h("button", { class: "btn primary big", id: "gen-btn", disabled: to < gf, title: to < gf ? `Questi turni vengono dal foglio del reparto: la generazione parte da ${fmtShort(gf)}` : "",
     onclick: () => generate(from < gf ? gf : from, to, periodName) }, to < gf ? "✔ Turni dal foglio del reparto" : "✨ Genera turni di " + (yearView ? `tutto il ${y}` : MONTHS[m].toLowerCase()));
   const undoBtn = h("button", { class: "btn big", id: "undo-btn", disabled: !S.undo.length, title: S.undo.length ? "Annulla: " + S.undo[S.undo.length - 1] : "Niente da annullare",
-    onclick: async () => { const r = await api.post("/api/undo"); toast(r.undone ? "Annullato: " + r.undone : "Niente da annullare"); refresh(); } }, "↶ Annulla");
+    onclick: async () => { const r = await api.post("api/undo"); toast(r.undone ? "Annullato: " + r.undone : "Niente da annullare"); refresh(); } }, "↶ Annulla");
   const exportBtn = h("button", { class: "btn big", id: "export-btn", onclick: () => busy("Preparo il file Excel…", async () => {
-    const r = await api.post("/api/export", { year: y, open: true }); toast("Excel salvato in: " + r.path);
+    saveFile(await api.post("api/export", { year: y, open: true }), "Excel");
   }) }, "📊 Apri in Excel");
   const more = h("button", { class: "btn", onclick: async () => {
     const v = await modal("Altre azioni", h("p", {}, `Periodo: ${periodName}.`), [
@@ -187,7 +235,7 @@ async function renderTurni(view) {
       { label: "✨ Rigenera tutto, anche i 🔒", value: "regen" }, { label: "Chiudi", value: null }]);
     if (v === "clear" || v === "clearall") {
       if (!(await confirmBox("Svuotare il periodo?", `Tolgo i turni di ${periodName}${v === "clear" ? ", tranne quelli bloccati 🔒" : ", compresi quelli bloccati"}. I collaboratori esterni restano. Puoi sempre annullare.`, "Svuota", "danger"))) return;
-      await api.post("/api/clear", { from, to, keepLocked: v === "clear" }); toast("Periodo svuotato"); refresh();
+      await api.post("api/clear", { from, to, keepLocked: v === "clear" }); toast("Periodo svuotato"); refresh();
     }
     if (v === "regen") generate(from, to, periodName, false);
   } }, "⋯ Altro");
@@ -203,7 +251,7 @@ async function renderTurni(view) {
   const missing = months.filter(ym => !(S.grid[ym] && S.grid[ym].set));
   const gridBox = missing.length ? h("div", { class: "issues warnbox" }, "🛡️ Griglia guardie non inserita per ",
     missing.map(ym => MONTHS[+ym.slice(5) - 1].toLowerCase()).join(", "), ": per ora il reparto non ha notti in quel periodo. ",
-    h("a", { href: "#/griglia" }, "Inseriscila →"), " (oppure allega il file della griglia a Pylo).") : null;
+    h("a", { href: "#/griglia" }, "Inseriscila →"), WEBMODE() ? "." : " (oppure allega il file della griglia a Pylo).") : null;
 
   const legend = h("div", { class: "legend" }, S.doctors.filter(d => d.active).map(d => h("span", { class: "row", style: { gap: "6px" } }, chip(d.id), d.name)),
     h("span", { class: "row", style: { gap: "6px" } }, chip("~ESTERNO"), "collaboratore esterno / altro reparto"),
@@ -245,7 +293,7 @@ async function generate(from, to, name, keepLocked = true) {
     [{ label: "🛡️ Controlla nella griglia", value: "grid" }, { label: "Sì, ho controllato: genera", value: "ok", cls: "primary" }]);
   if (chk === "grid") { location.hash = "#/griglia"; return; }
   if (chk !== "ok") return;
-  const iss = await busy("Sto calcolando i turni migliori…", () => api.post("/api/generate", { from, to, keepLocked }));
+  const iss = await busy("Sto calcolando i turni migliori…", () => api.post("api/generate", { from, to, keepLocked }));
   const errs = iss.filter(i => i.level === "error").length;
   toast(errs ? `Turni generati: restano ${errs} problemi (vedi il riquadro rosso)` : "Turni generati: tutte le regole rispettate ✅");
   refresh();
@@ -302,7 +350,7 @@ async function sheetByDay(from, to, H, issueMap, yearView, rest) {
       h("td", { class: "side" }, (absent[ds] || []).map(nm).join(", ")),
       h("td", { class: "note", title: "Clicca per scrivere una nota", onclick: async () => {
         const v = await promptBox("Nota del " + fmtDate(ds), "Nota (es. riunione, sostituzione)", row._note || "");
-        if (v !== null) { await api.post("/api/note", { date: ds, note: v }); refresh(); }
+        if (v !== null) { await api.post("api/note", { date: ds, note: v }); refresh(); }
       } }, [att.join(" · "), row._note].filter(Boolean).join(" — "))));
   }
   return h("div", { class: "sheet-wrap", id: "sheet" }, h("table", { class: "sheet" },
@@ -314,7 +362,7 @@ async function sheetByDay(from, to, H, issueMap, yearView, rest) {
 async function nightMenu(anchor, ds, H) {
   const g = (S.grid[ds.slice(0, 7)] || { days: {} });
   const cur = (g.days || {})[ds] || [];
-  const tog = async s => { await api.post("/api/grid", { month: ds.slice(0, 7), toggle: [ds, s] }); closePop(); refresh(); };
+  const tog = async s => { await api.post("api/grid", { month: ds.slice(0, 7), toggle: [ds, s] }); closePop(); refresh(); };
   const opts = NIGHTS.map(s => h("button", { class: "opt" + (cur.includes(s) ? " cur" : ""), onclick: () => tog(s) },
     cur.includes(s) ? "✅" : "⬜", h("span", {}, SL[s]), h("span", { class: "why", style: { color: "var(--dim)" } }, cur.includes(s) ? "tocca al reparto (clicca per togliere)" : "la copre il gruppo guardie")));
   const extra = isFest(ds, H) ? [h("hr"), h("button", { class: "opt", onclick: () => tog("SPLIT") }, ((g.split || []).includes(ds) ? "✅" : "⬜") + " Festivo diviso in mattina 8-14 + pomeriggio 14-20 (per chi non fa 12 h)")] : [];
@@ -322,7 +370,7 @@ async function nightMenu(anchor, ds, H) {
   const ex = Object.entries(row._extra || {}).map(([k, e]) => h("div", { class: "row", style: { gap: "4px" } },
     h("button", { class: "opt", style: { flex: "1" }, title: "Cambia medico, turno, ospedale o prestazione", onclick: () => { closePop(); askExtra(ds, H, k); } },
       "⊕", h("span", {}, `${docById(k)?.name || k}: ${XLABEL[e.type]} a ${e.place} · ${XKIND(e) === "alp" ? "Similalp" : "Esterna istituzionale"}`), h("span", { class: "why" }, "modifica")),
-    h("button", { class: "opt", style: { flex: "0 0 auto" }, onclick: async () => { await api.post("/api/extra", { doc: k, date: ds, remove: true }); closePop(); refresh(); } }, h("span", { class: "why" }, "togli"))));
+    h("button", { class: "opt", style: { flex: "0 0 auto" }, onclick: async () => { await api.post("api/extra", { doc: k, date: ds, remove: true }); closePop(); refresh(); } }, h("span", { class: "why" }, "togli"))));
   openPop(anchor, [h("h4", {}, `Notti · ${fmtDate(ds)}`), opts, extra, h("hr"), ex,
     h("button", { class: "opt", onclick: () => { closePop(); askExtra(ds, H); } }, "⊕ Aggiungi un turno in altro ospedale (esterna istituzionale o Similalp)…")]);
 }
@@ -356,7 +404,7 @@ async function askExtra(ds, H, editDoc) {
     [{ label: "Annulla", value: null }, { label: cur ? "Salva" : "Aggiungi", value: "ok", cls: "primary" }]);
   if (v !== "ok") return;
   if (!place.value.trim()) return toast("Scrivi l'ospedale", true);
-  const iss = await api.post("/api/extra", { doc: who.value, date: ds, type: typ.value, place: place.value.trim(), kind: kind.value, replace: editDoc || null });
+  const iss = await api.post("api/extra", { doc: who.value, date: ds, type: typ.value, place: place.value.trim(), kind: kind.value, replace: editDoc || null });
   const bad = iss.filter(i => i.level === "error");
   const done = cur ? "Turno extra modificato" : "Turno extra aggiunto";
   toast(bad.length ? done + ": attenzione, " + bad[0].msg : done, !!bad.length); refresh();
@@ -366,10 +414,10 @@ async function activityMenu(anchor, ds, id) {
   const row = S.assignments[ds] || {};
   const cur = (row._att || {})[id];
   const d = docById(id);
-  const opts = actList().map(a => h("button", { class: "opt" + (cur === a.name ? " cur" : ""), onclick: async () => { await api.post("/api/activity", { doc: id, date: ds, activity: a.name }); closePop(); refresh(); } }, "📋", a.name, h("span", { class: "why", style: { color: "var(--dim)" } }, `${a.time || "8-14"} · ${a.hours || 6} h`)));
+  const opts = actList().map(a => h("button", { class: "opt" + (cur === a.name ? " cur" : ""), onclick: async () => { await api.post("api/activity", { doc: id, date: ds, activity: a.name }); closePop(); refresh(); } }, "📋", a.name, h("span", { class: "why", style: { color: "var(--dim)" } }, `${a.time || "8-14"} · ${a.hours || 6} h`)));
   openPop(anchor, [h("h4", {}, `${d ? d.name : id} è in più · ${fmtDate(ds)}`), h("div", { class: "muted small", style: { padding: "0 8px 6px" } }, "Assegna un'attività (conta per le 38 h settimanali):"), opts,
     h("button", { class: "opt", onclick: async () => { closePop(); location.hash = "#/impostazioni"; setTimeout(() => $("#act-card")?.scrollIntoView({ block: "center" }), 400); } }, "✏️ Aggiungi o modifica le attività…"),
-    cur ? h("button", { class: "opt", onclick: async () => { await api.post("/api/activity", { doc: id, date: ds, activity: null }); closePop(); refresh(); } }, "⬜ Togli l'attività") : null]);
+    cur ? h("button", { class: "opt", onclick: async () => { await api.post("api/activity", { doc: id, date: ds, activity: null }); closePop(); refresh(); } }, "⬜ Togli l'attività") : null]);
 }
 
 async function gridByDoctor(y, m, H, issueMap, rest) {
@@ -412,8 +460,10 @@ async function gridByDoctor(y, m, H, issueMap, rest) {
 }
 
 // ------------------------------------------------------------------ popover di scelta
-function closePop() { $("#pop-root").replaceChildren(); document.removeEventListener("mousedown", popOutside, true); }
+// pointerdown: vale per mouse e dita (sull'iPad un tocco su una parte vuota non manda mousedown)
+function closePop() { $("#pop-root").replaceChildren(); document.removeEventListener("pointerdown", popOutside, true); document.removeEventListener("scroll", popScroll, true); }
 function popOutside(e) { if (!e.target.closest(".pop")) closePop(); }
+function popScroll(e) { if (!(e.target.closest && e.target.closest(".pop"))) closePop(); }   // la pagina scorre: il menu resterebbe staccato
 function openPop(anchor, content) {
   closePop();
   const p = h("div", { class: "pop" }, content);
@@ -423,10 +473,10 @@ function openPop(anchor, content) {
   let left = Math.min(r.left, innerWidth - pw - 12), top = r.bottom + 6;
   if (top + ph > innerHeight - 10) top = Math.max(10, r.top - ph - 6);
   p.style.left = Math.max(10, left) + "px"; p.style.top = top + "px";
-  setTimeout(() => document.addEventListener("mousedown", popOutside, true), 0);
+  setTimeout(() => { document.addEventListener("pointerdown", popOutside, true); document.addEventListener("scroll", popScroll, true); }, 0);
 }
 async function doAssign(ds, slot, doc, force = false) {
-  try { await api.post("/api/assign", { date: ds, slot, doc, force }); closePop(); await refresh(); }
+  try { await api.post("api/assign", { date: ds, slot, doc, force }); closePop(); await refresh(); }
   catch (e) { toast(e.message, true); }
 }
 async function askExternal(ds, slot) {
@@ -438,7 +488,7 @@ async function askExternal(ds, slot) {
   if (v === "ok" && inp.value.trim()) doAssign(ds, slot, "~" + inp.value.trim());
 }
 async function pickForSlot(anchor, ds, slot) {
-  const av = await api.get("/api/availability?date=" + ds);
+  const av = await api.get("api/availability?date=" + ds);
   const row = S.assignments[ds] || {};
   const cur = row[slot];
   const locked = (row._locked || []).includes(slot);
@@ -455,14 +505,14 @@ async function pickForSlot(anchor, ds, slot) {
     h("button", { class: "opt", onclick: () => { closePop(); askExternal(ds, slot); } }, chip("~EST"), "Collaboratore esterno / altro reparto…", isExt(cur) ? h("span", { class: "why", style: { color: "var(--dim)" } }, "ora: " + cur.slice(1)) : null),
     h("hr"),
     h("button", { class: "opt", onclick: () => doAssign(ds, slot, null) }, slot === "RESPO" ? "⬜ Nessun RESPO" : "⬜ Lascia scoperto"),
-    cur && !isExt(cur) ? h("button", { class: "opt", onclick: async () => { await api.post("/api/lock", { date: ds, slot, locked: !locked }); closePop(); refresh(); } },
+    cur && !isExt(cur) ? h("button", { class: "opt", onclick: async () => { await api.post("api/lock", { date: ds, slot, locked: !locked }); closePop(); refresh(); } },
       locked ? "🔓 Sblocca (la generazione potrà cambiarlo)" : "🔒 Blocca (la generazione non lo cambierà)") : null,
-    NIGHTS.includes(slot) ? h("button", { class: "opt", onclick: async () => { await api.post("/api/grid", { month: ds.slice(0, 7), toggle: [ds, slot] }); closePop(); refresh(); } }, "🛡️ Togli dalla griglia (la copre il gruppo guardie)") : null,
-    h("button", { class: "opt", onclick: () => { closePop(); openChat(`Per ${fmtDate(ds)} (${SL[slot]}) `); } }, "💬 Chiedi a Pylo un cambio…")]);
+    NIGHTS.includes(slot) ? h("button", { class: "opt", onclick: async () => { await api.post("api/grid", { month: ds.slice(0, 7), toggle: [ds, slot] }); closePop(); refresh(); } }, "🛡️ Togli dalla griglia (la copre il gruppo guardie)") : null,
+    WEBMODE() ? null : h("button", { class: "opt", onclick: () => { closePop(); openChat(`Per ${fmtDate(ds)} (${SL[slot]}) `); } }, "💬 Chiedi a Pylo un cambio…")]);
 }
 async function pickForDoctor(anchor, ds, docId) {
   const H = { ...(await hol(parseISO(ds).getFullYear())), ...(await hol(parseISO(ds).getFullYear() + 1)) };
-  const av = await api.get("/api/availability?date=" + ds);
+  const av = await api.get("api/availability?date=" + ds);
   const info = av.doctors[docId] || {};
   const row = S.assignments[ds] || {};
   const cur = Object.keys(row).find(s => !s.startsWith("_") && row[s] === docId);
@@ -477,9 +527,9 @@ async function pickForDoctor(anchor, ds, docId) {
   });
   const curAct = (row._att || {})[docId];
   const acts = dayType(ds, H) !== "festivo" ? [h("hr"), h("div", { class: "muted small", style: { padding: "2px 8px" } }, "Attività della mattina (8-14):"),
-    actList().map(a => h("button", { class: "opt" + (curAct === a.name ? " cur" : ""), onclick: async () => { await api.post("/api/activity", { doc: docId, date: ds, activity: a.name }); closePop(); refresh(); } },
+    actList().map(a => h("button", { class: "opt" + (curAct === a.name ? " cur" : ""), onclick: async () => { await api.post("api/activity", { doc: docId, date: ds, activity: a.name }); closePop(); refresh(); } },
       "📋", a.name, h("span", { class: "why", style: { color: "var(--dim)" } }, `${a.hours || 6} h`))),
-    curAct ? h("button", { class: "opt", onclick: async () => { await api.post("/api/activity", { doc: docId, date: ds, activity: null }); closePop(); refresh(); } }, "⬜ Togli l'attività «" + curAct + "»") : null] : [];
+    curAct ? h("button", { class: "opt", onclick: async () => { await api.post("api/activity", { doc: docId, date: ds, activity: null }); closePop(); refresh(); } }, "⬜ Togli l'attività «" + curAct + "»") : null] : [];
   openPop(anchor, [h("h4", {}, `${d.name} · ${fmtDate(ds)}`), opts, acts, h("hr"),
     cur ? h("button", { class: "opt", onclick: () => doAssign(ds, cur, null) }, "⬜ Nessun turno (lascia scoperto " + SL[cur] + ")") : h("div", { class: "muted small", style: { padding: "4px 8px" } }, "Oggi non ha turni.")]);
 }
@@ -625,14 +675,14 @@ function profileEditor(doc) {
   const exDetail = h("input", { type: "text", placeholder: "Dettagli (facoltativo)" });
   const note = h("textarea", { rows: 3, style: { width: "100%" }, placeholder: "Regole particolari da ricordare (Pylo le legge quando propone cambi)" }, doc.note || "");
   const save = async () => {
-    await api.post("/api/doctor", { id: doc.id, name: name.value.trim() || doc.name, color: color.value, active: active.checked, rules: r, exemptions: ex, note: note.value });
+    await api.post("api/doctor", { id: doc.id, name: name.value.trim() || doc.name, color: color.value, active: active.checked, rules: r, exemptions: ex, note: note.value });
     toast("Profilo salvato"); refresh();
   };
   return h("div", { class: "card", id: "profile-card" },
     h("div", { class: "row", style: { marginBottom: "12px" } }, avatar(doc, 40), h("h2", { style: { margin: 0 } }, "Profilo, esenzioni e regole"), h("div", { class: "spacer" }),
       h("button", { class: "btn danger", onclick: async () => {
         if (await confirmBox("Eliminare il medico?", `Tolgo ${doc.name} dall'elenco. I turni già assegnati restano scritti con le sue iniziali. Se è solo un'assenza lunga, meglio togliere la spunta «In servizio».`, "Elimina", "danger")) {
-          await api.post("/api/doctor/delete", { id: doc.id }); UI.doc = null; refresh();
+          await api.post("api/doctor/delete", { id: doc.id }); UI.doc = null; refresh();
         }
       } }, "Elimina"), h("button", { class: "btn primary big", onclick: save }, "💾 Salva profilo")),
     h("div", { class: "grid2" },
@@ -672,10 +722,10 @@ async function manageDoctors() {
   if (await p !== "ok") return;
   try {
     for (const r of rows) {
-      if (r.del) { await api.post("/api/doctor/delete", { id: r.d.id }); if (UI.doc === r.d.id) UI.doc = null; continue; }
+      if (r.del) { await api.post("api/doctor/delete", { id: r.d.id }); if (UI.doc === r.d.id) UI.doc = null; continue; }
       const nm = r.name.value.trim() || r.d.name;
       if (nm !== r.d.name || r.color.value !== r.d.color || r.active.checked !== r.d.active)
-        await api.post("/api/doctor", { id: r.d.id, name: nm, color: r.color.value, active: r.active.checked });
+        await api.post("api/doctor", { id: r.d.id, name: nm, color: r.color.value, active: r.active.checked });
     }
     toast("Medici aggiornati");
   } catch (e) { toast(e.message, true); }
@@ -693,7 +743,7 @@ async function addDoctor(prefill) {
     [{ label: "Annulla", value: null }, { label: "Aggiungi", value: "ok", cls: "primary" }]);
   if (v !== "ok") return;
   try {
-    const r = await api.post("/api/doctor", { name: name.value, initials: ini.value });
+    const r = await api.post("api/doctor", { name: name.value, initials: ini.value });
     UI.doc = ini.value.toUpperCase();
     toast(r.moved ? `Medico aggiunto: ${r.moved} turni già nel foglio ora sono suoi` : "Medico aggiunto. Ora imposta regole ed esenzioni nel suo profilo.");
     if (typeof prefill === "string") await refresh(); else { location.hash = "#/medici"; refresh(); }
@@ -708,7 +758,7 @@ function phoneRequestsCard(period) {
   if (!P.length) return document.createDocumentFragment();
   const decide = (r, d) => async () => {
     try {
-      await busy(d === "approve" ? "Approvo…" : "Rifiuto…", () => api.post("/api/mobile/decide", { id: r.id, decision: d }));
+      await busy(d === "approve" ? "Approvo…" : "Rifiuto…", () => api.post("api/mobile/decide", { id: r.id, decision: d }));
       toast(d === "approve" ? `Approvata. È nell'elenco qui sotto; i cambi in griglia li trovi in «👁 Prospetto suggerito» (pagina Turni).` : "Rifiutata: il medico lo vede sul telefono.");
     } finally { refresh(); }
   };
@@ -731,7 +781,7 @@ async function renderDesiderata(view) {
   const dHard = h("input", { type: "checkbox" }), dNote = h("input", { type: "text", placeholder: "es. matrimonio della figlia", style: { flex: 1 } });
   const addDes = async () => {
     if (!dFrom.value) return toast("Scegli la data", true);
-    await api.post("/api/desiderata", { doc: dDoc.value, from: dFrom.value, to: dTo.value || dFrom.value, kind: dKind.value, slot: dSlot.value, hard: dHard.checked, note: dNote.value });
+    await api.post("api/desiderata", { doc: dDoc.value, from: dFrom.value, to: dTo.value || dFrom.value, kind: dKind.value, slot: dSlot.value, hard: dHard.checked, note: dNote.value });
     toast("Desiderata registrato. Rigenera il mese (o chiedi a Pylo) per applicarlo."); refresh();
   };
   // assenze
@@ -740,7 +790,7 @@ async function renderDesiderata(view) {
   const aNote = h("input", { type: "text", placeholder: "Nota", style: { flex: 1 } });
   const addAbs = async () => {
     if (!aFrom.value) return toast("Scegli le date", true);
-    await api.post("/api/absence", { doc: aDoc.value, from: aFrom.value, to: aTo.value || aFrom.value, type: aType.value, note: aNote.value });
+    await api.post("api/absence", { doc: aDoc.value, from: aFrom.value, to: aTo.value || aFrom.value, type: aType.value, note: aNote.value });
     toast("Assenza registrata. Controlla il riquadro dei problemi nella pagina Turni."); refresh();
   };
   const filt = h("select", { onchange: () => draw() }, h("option", { value: "" }, "Tutti i medici"), S.doctors.map(d => h("option", { value: d.id }, d.name)));
@@ -752,7 +802,7 @@ async function renderDesiderata(view) {
     const f = x => (!filt.value || x.doc === filt.value) && (past.checked || (x.to || x.from) >= today);
     const des = S.desiderata.filter(f).sort((a, b) => a.from.localeCompare(b.from));
     const abs = S.absences.filter(f).sort((a, b) => a.from.localeCompare(b.from));
-    const del = (coll, id) => h("button", { class: "icon-btn", title: "Elimina", onclick: async () => { await api.post("/api/remove", { coll, id }); refresh(); } }, "🗑️");
+    const del = (coll, id) => h("button", { class: "icon-btn", title: "Elimina", onclick: async () => { await api.post("api/remove", { coll, id }); refresh(); } }, "🗑️");
     lists.replaceChildren(
       h("div", { class: "card" }, h("h2", {}, `Desiderata (${des.length})`), des.length ? des.map(w => h("div", { class: "list-item" }, chip(w.doc),
         h("div", { style: { flex: 1 } }, h("b", {}, period(w)), " — ", kindLabel(w), " ", w.hard ? h("span", { class: "pill err" }, "vincolante") : h("span", { class: "pill" }, "preferenza"),
@@ -795,7 +845,7 @@ async function renderStorico(view) {
     for (const f of files) {
       const b64 = await fileB64(f);
       try {
-        const r = await busy(`Leggo ${f.name}…`, () => api.post("/api/history/upload", { name: f.name, b64, target: target.value }));
+        const r = await busy(`Leggo ${f.name}…`, () => api.post("api/history/upload", { name: f.name, b64, target: target.value }));
         toast(r.placed ? `${f.name}: ${r.placed} turni in ${r.days} giorni, ${r.absences || 0} assenze` + (r.rullo ? `, rotazione (RULLO) letta` : "") : `${f.name}: non ho riconosciuto i turni. Prova a darlo a Pylo 💬`, !r.placed);
         if (r.placed && r.external && r.external.length) newNames.push(...r.external);
       } catch (e) { /* già mostrato */ }
@@ -815,7 +865,7 @@ async function renderStorico(view) {
   const wtxt = v => (v == 0 ? "per niente" : v <= 1 ? "un po'" : v <= 2 ? "abbastanza" : "molto");
   wl.textContent = wtxt(weight.value);
   weight.oninput = () => (wl.textContent = wtxt(weight.value));
-  weight.onchange = async () => { await api.post("/api/settings", { historyWeight: +weight.value }); toast("Salvato"); };
+  weight.onchange = async () => { await api.post("api/settings", { historyWeight: +weight.value }); toast("Salvato"); };
   const years = {};
   for (const k of Object.keys(S.history)) years[k.slice(0, 4)] = (years[k.slice(0, 4)] || 0) + 1;
   const files = S.historyFiles.slice().reverse();
@@ -836,7 +886,7 @@ async function renderStorico(view) {
           h("div", { class: "muted small" }, (f.from ? `dal ${fmtShort(f.from)} al ${fmtShort(f.to)} · ` : "") + "caricato il " + (f.imported || "").replace("T", " alle ")),
           f.external && f.external.length ? h("div", { class: "small muted", style: { marginTop: "4px" } }, "Nomi che non sono medici del reparto (collaboratori esterni). Se uno è un medico nuovo, cliccalo per aggiungerlo: ",
             f.external.map(n => h("button", { class: "btn small", style: { margin: "2px" }, title: "Aggiungi " + n + " ai medici del reparto", onclick: () => addDoctor(titleCase(n)) }, "＋ " + titleCase(n)))) : null),
-        h("button", { class: "btn danger", onclick: async () => { if (await confirmBox("Togliere il file?", `Tolgo dallo storico i turni e le assenze letti da ${f.name}. I turni finiti nei mesi correnti restano (si possono annullare con «↶ Annulla» o svuotare il mese).`, "Togli", "danger")) { await api.post("/api/history/delete", { id: f.id }); refresh(); } } }, "Togli")))
+        h("button", { class: "btn danger", onclick: async () => { if (await confirmBox("Togliere il file?", `Tolgo dallo storico i turni e le assenze letti da ${f.name}. I turni finiti nei mesi correnti restano (si possono annullare con «↶ Annulla» o svuotare il mese).`, "Togli", "danger")) { await api.post("api/history/delete", { id: f.id }); refresh(); } } }, "Togli")))
         : h("div", { class: "empty" }, "Ancora nessun file. Se il formato è particolare, allega l'Excel a Pylo 💬 e chiedigli di importarlo.")));
 }
 function titleCase(n) { return String(n).toLowerCase().replace(/(^|[\s'-])\S/g, c => c.toUpperCase()); }
@@ -850,11 +900,11 @@ function activitiesCard(st) {
     const time = h("input", { type: "text", value: a.time || "8-14", style: { width: "90px" } });
     return h("div", { class: "list-item" }, h("span", { style: { fontSize: "20px" } }, "📋"), name, h("label", { class: "field" }, "Orario", time), h("label", { class: "field" }, "Ore", hours),
       h("button", { class: "btn", onclick: async () => {
-        try { await api.post("/api/activity-type", { id: a.id, name: name.value, hours: +hours.value, time: time.value }); toast(name.value !== a.name ? `Rinominata in «${name.value}» (anche dove era già assegnata)` : "Salvata"); refresh(); } catch (e) { toast(e.message, true); }
+        try { await api.post("api/activity-type", { id: a.id, name: name.value, hours: +hours.value, time: time.value }); toast(name.value !== a.name ? `Rinominata in «${name.value}» (anche dove era già assegnata)` : "Salvata"); refresh(); } catch (e) { toast(e.message, true); }
       } }, "💾 Salva"),
       h("button", { class: "btn danger", onclick: async () => {
         if (!(await confirmBox("Eliminare l'attività?", `Tolgo «${a.name}» dall'elenco. Dove era già assegnata resta scritta, così i turni passati non cambiano.`, "Elimina", "danger"))) return;
-        await api.post("/api/activity-type/delete", { id: a.id }); toast("Eliminata"); refresh();
+        await api.post("api/activity-type/delete", { id: a.id }); toast("Eliminata"); refresh();
       } }, "Elimina"));
   });
   const nName = h("input", { type: "text", placeholder: "es. Consulenza", style: { flex: 1, minWidth: "200px" } });
@@ -864,14 +914,14 @@ function activitiesCard(st) {
     rows.length ? rows : h("div", { class: "empty" }, "Nessuna attività."),
     h("div", { class: "row", style: { marginTop: "10px" } }, nName, h("label", { class: "field" }, "Ore", nHours),
       h("button", { class: "btn primary", onclick: async () => {
-        try { await api.post("/api/activity-type", { name: nName.value, hours: +nHours.value, time: "8-14" }); toast("Attività aggiunta"); refresh(); } catch (e) { toast(e.message, true); }
+        try { await api.post("api/activity-type", { name: nName.value, hours: +nHours.value, time: "8-14" }); toast("Attività aggiunta"); refresh(); } catch (e) { toast(e.message, true); }
       } }, "＋ Aggiungi attività")));
 }
 
 // ------------------------------------------------------------------ ASSISTENTE: OpenAI o Claude
 function aiCard(st, key, model) {
   const cur = ["openai", "claude"].includes(st.engine) ? st.engine : "auto";
-  const eng = h("select", { onchange: async e => { await api.post("/api/settings", { engine: e.target.value }); toast("Salvato"); refresh(); } },
+  const eng = h("select", { onchange: async e => { await api.post("api/settings", { engine: e.target.value }); toast("Salvato"); refresh(); } },
     [["auto", "Automatico (OpenAI se c'è la sua chiave, altrimenti Claude)"], ["openai", "OpenAI (ChatGPT)"], ["claude", "Claude (Anthropic)"]]
       .map(([v, l]) => h("option", { value: v, selected: cur === v }, l)));
   const gKey = h("input", { type: "password", value: st.openaiKey || "", placeholder: "sk-…", style: { flex: 1, minWidth: "240px" } });
@@ -884,15 +934,15 @@ function aiCard(st, key, model) {
         h("p", { class: "muted small" }, "Via Internet, con una chiave API (platform.openai.com → API keys; il credito si ricarica in Billing). Legge anche foto e PDF. Ogni messaggio ha un piccolo costo."),
         h("div", { class: "row" }, gKey, h("label", { class: "field" }, "Modello", gModel),
           h("button", { class: "btn primary", onclick: async () => {
-            await api.post("/api/settings", { openaiKey: gKey.value.trim(), openaiModel: gModel.value.trim() || "gpt-5.6-terra" });
-            const r = await busy("Provo la chiave con OpenAI…", () => api.post("/api/openai/test", {}));
+            await api.post("api/settings", { openaiKey: gKey.value.trim(), openaiModel: gModel.value.trim() || "gpt-5.6-terra" });
+            const r = await busy("Provo la chiave con OpenAI…", () => api.post("api/openai/test", {}));
             await refresh();
             setTimeout(() => modal(r.ok ? "OpenAI funziona" : "OpenAI non funziona ancora", h("p", { style: { whiteSpace: "pre-wrap" } }, r.message)), 50);
           } }, "Salva e prova")),
         st.hasOpenaiKey ? h("p", { class: "small", style: { color: "var(--green-dark)" } }, "✅ Chiave impostata.") : h("p", { class: "small muted" }, "Nessuna chiave inserita.")),
       h("div", { class: "subcard" }, h("h3", {}, "☁️ Claude (Anthropic)"),
         h("p", { class: "muted small" }, "Via Internet, con una chiave API (platform.claude.com → API Keys). Legge anche foto e PDF. Ogni messaggio ha un piccolo costo."),
-        h("div", { class: "row" }, key, model, h("button", { class: "btn primary", onclick: async () => { await api.post("/api/settings", { apiKey: key.value.trim(), model: model.value }); toast("Salvato"); refresh(); } }, "Salva")),
+        h("div", { class: "row" }, key, model, h("button", { class: "btn primary", onclick: async () => { await api.post("api/settings", { apiKey: key.value.trim(), model: model.value }); toast("Salvato"); refresh(); } }, "Salva")),
         st.hasApiKey ? h("p", { class: "small", style: { color: "var(--green-dark)" } }, "✅ Chiave impostata.") : h("p", { class: "small muted" }, "Nessuna chiave inserita."))));
 }
 
@@ -901,7 +951,7 @@ async function renderGriglia(view) {
   const y = UI.year, m = UI.month, ym = `${y}-${pad(m + 1)}`;
   const H = { ...(await hol(y)), ...(await hol(y + 1)) };
   const g = S.grid[ym] || { set: false, days: {}, split: [] };
-  const tog = async (ds, s) => { await api.post("/api/grid", { month: ym, toggle: [ds, s] }); await load(); route(); };
+  const tog = async (ds, s) => { await api.post("api/grid", { month: ym, toggle: [ds, s] }); await load(); route(); };
   const first = new Date(y, m, 1), lead = (first.getDay() + 6) % 7;
   const cells = [];
   for (let i = 0; i < lead; i++) cells.push(h("div", { class: "cal-cell empty" }));
@@ -924,7 +974,7 @@ async function renderGriglia(view) {
     if (!f) return;
     try {
       const b64 = await fileB64(f);
-      const r = await busy(`Leggo ${f.name}…`, () => api.post("/api/grid/upload", { name: f.name, b64 }));
+      const r = await busy(`Leggo ${f.name}…`, () => api.post("api/grid/upload", { name: f.name, b64 }));
       if (!r.months.length || !r.nights) toast(`${f.name}: non ho trovato le notti del reparto (colonne Punto 1 / Punto 3). Segnale qui sotto con un clic.`, true);
       else {
         const lbl = x => `${MONTHS[+x.month.slice(5) - 1].toLowerCase()} ${x.month.slice(0, 4)}`;
@@ -950,7 +1000,7 @@ async function renderGriglia(view) {
       if (c.getMonth() === m) days[iso(c)] = sl;
     }
     if (!(await confirmBox("Copiare lo schema?", `Metto le notti negli stessi giorni della settimana di ${MONTHS[(m + 11) % 12].toLowerCase()} (es. il 2° martedì → il 2° martedì). Controlla poi con la griglia vera.`, "Copia"))) return;
-    await api.post("/api/grid", { month: ym, days }); await load(); route();
+    await api.post("api/grid", { month: ym, days }); await load(); route();
   };
   view.replaceChildren(
     h("div", { class: "toolbar" }, monthNav(() => route()), h("span", { class: "pill" + (g.set ? "" : " warn") }, g.set ? `Inserita · ${nNights} notti al reparto` : "Non ancora inserita")),
@@ -961,9 +1011,9 @@ async function renderGriglia(view) {
       h("div", { class: "row" },
         gridFile,
         h("button", { class: "btn", onclick: () => gridFile.querySelector("input").click() }, "📊 Carica il file Excel dei turni"),
-        h("button", { class: "btn", title: "Per una foto o un PDF della griglia", onclick: () => openChat(`Ecco la griglia guardie di ${MONTHS[m].toLowerCase()} ${y}: segna le notti di Medicina D. Non generare i turni. `) }, "📷 Foto o PDF: fallo leggere a Pylo"),
+        WEBMODE() ? null : h("button", { class: "btn", title: "Per una foto o un PDF della griglia", onclick: () => openChat(`Ecco la griglia guardie di ${MONTHS[m].toLowerCase()} ${y}: segna le notti di Medicina D. Non generare i turni. `) }, "📷 Foto o PDF: fallo leggere a Pylo"),
         h("button", { class: "btn", onclick: copyPrev }, "⧉ Copia lo schema del mese prima"),
-        !g.set ? h("button", { class: "btn", onclick: async () => { await api.post("/api/grid", { month: ym, days: g.days || {} }); await load(); route(); } }, "✔ Segna come inserita") : null,
+        !g.set ? h("button", { class: "btn", onclick: async () => { await api.post("api/grid", { month: ym, days: g.days || {} }); await load(); route(); } }, "✔ Segna come inserita") : null,
         h("a", { class: "btn primary", href: "#/turni" }, "Vai ai turni →"))),
     h("div", { class: "cal", id: "grid-cal" }, ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"].map(x => h("div", { class: "cal-head" }, x)), cells));
 }
@@ -974,25 +1024,23 @@ async function renderImpostazioni(view) {
   const key = h("input", { type: "password", value: st.apiKey, placeholder: "sk-ant-…", style: { flex: 1, minWidth: "280px" } });
   const model = h("select", {}, [["claude-opus-5-5", "Claude Opus 5.5 (consigliato)"], ["claude-sonnet-5-5", "Claude Sonnet 5.5 (più economico)"], ["claude-haiku-5-5", "Claude Haiku 5.5 (il più economico)"]]
     .map(([v, l]) => h("option", { value: v, selected: st.model === v }, l)));
-  const tog = (k, l, sub) => h("label", { class: "switch" }, h("input", { type: "checkbox", checked: !!st[k], onchange: async e => { await api.post("/api/settings", { [k]: e.target.checked }); toast("Salvato"); refresh(); } }),
+  const tog = (k, l, sub) => h("label", { class: "switch" }, h("input", { type: "checkbox", checked: !!st[k], onchange: async e => { await api.post("api/settings", { [k]: e.target.checked }); toast("Salvato"); refresh(); } }),
     h("span", {}, l, sub ? h("div", { class: "muted small" }, sub) : null));
   const patron = h("input", { type: "text", value: st.patronDay || "", placeholder: "MM-GG", style: { width: "90px" } });
   const extra = h("textarea", { rows: 3, style: { width: "100%" }, placeholder: "Una data per riga, formato AAAA-MM-GG" }, (st.extraHolidays || []).join("\n"));
   const cont = h("input", { type: "range", min: 0, max: 3, step: 0.5, value: st.reportoContinuity || 0, style: { accentColor: "#00a363" } });
-  const respo = h("input", { type: "range", min: 0, max: 3, step: 0.5, value: st.respoPreference ?? 1, style: { accentColor: "#00a363" }, onchange: async e => { await api.post("/api/settings", { respoPreference: +e.target.value }); toast("Salvato"); } });
+  const respo = h("input", { type: "range", min: 0, max: 3, step: 0.5, value: st.respoPreference ?? 1, style: { accentColor: "#00a363" }, onchange: async e => { await api.post("api/settings", { respoPreference: +e.target.value }); toast("Salvato"); } });
   const ward = h("input", { type: "text", value: st.wardName || "" });
-  const contDays = h("input", { type: "number", min: 1, max: 6, value: st.continuityDays || 3, style: { width: "60px" }, onchange: async e => { await api.post("/api/settings", { continuityDays: +e.target.value || 3 }); toast("Salvato"); } });
-  const numSet = (k, l, mn, mx) => h("label", { class: "field" }, l, h("input", { type: "number", min: mn, max: mx, value: st[k] ?? "", style: { width: "110px" }, onchange: async e => { await api.post("/api/settings", { [k]: +e.target.value }); toast("Salvato"); refresh(); } }));
+  const contDays = h("input", { type: "number", min: 1, max: 6, value: st.continuityDays || 3, style: { width: "60px" }, onchange: async e => { await api.post("api/settings", { continuityDays: +e.target.value || 3 }); toast("Salvato"); } });
+  const numSet = (k, l, mn, mx) => h("label", { class: "field" }, l, h("input", { type: "number", min: mn, max: mx, value: st[k] ?? "", style: { width: "110px" }, onchange: async e => { await api.post("api/settings", { [k]: +e.target.value }); toast("Salvato"); refresh(); } }));
   const H = await hol(UI.year);
   const restore = h("input", { type: "file", accept: ".json", hidden: true, onchange: async e => {
     const f = e.target.files[0]; if (!f) return;
     if (!(await confirmBox("Ripristinare il backup?", "I dati attuali verranno sostituiti da quelli del backup.", "Ripristina", "danger"))) return;
-    await busy("Ripristino…", async () => api.post("/api/backup/import", { b64: await fileB64(f) })); toast("Backup ripristinato"); refresh();
+    await busy("Ripristino…", async () => api.post("api/backup/import", { b64: await fileB64(f) })); toast("Backup ripristinato"); refresh();
   } });
   view.replaceChildren(
-    archiveCard(),
-    mobileCard(),
-    aiCard(st, key, model),
+    WEBMODE() ? webCard() : [archiveCard(), mobileCard(), aiCard(st, key, model)],
     activitiesCard(st),
     h("div", { class: "card" }, h("h2", {}, "📏 Regole generali"),
       tog("holidaysAsSunday", "I festivi infrasettimanali valgono come la domenica", "Capodanno, Pasquetta, 25 aprile, 1 maggio, 2 giugno, Ferragosto, Natale…: festivo giorno al posto dei settori; il giorno prima è prefestivo."),
@@ -1000,22 +1048,23 @@ async function renderImpostazioni(view) {
       restTable(st),
       h("div", { class: "row", style: { marginTop: "8px" } }, h("label", { class: "field" }, "Santo patrono (MM-GG)", patron), h("label", { class: "field", style: { flex: 1 } }, "Altri giorni festivi", extra)),
       h("div", { class: "row", style: { marginTop: "8px" } }, h("button", { class: "btn", onclick: async () => {
-        await api.post("/api/settings", { patronDay: patron.value.trim(), extraHolidays: extra.value.split(/\s+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)) }); toast("Festivi salvati"); refresh();
+        await api.post("api/settings", { patronDay: patron.value.trim(), extraHolidays: extra.value.split(/\s+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)) }); toast("Festivi salvati"); refresh();
       } }, "Salva festivi"), h("span", { class: "muted small" }, `Festivi ${UI.year}: ` + Object.entries(H).sort().map(([d, n]) => `${fmtShort(d).slice(0, 5)} ${n}`).join(" · "))),
       h("div", { class: "row", style: { marginTop: "14px" } }, h("span", {}, "Continuità delle mattine (stessa persona sullo stesso settore):"), cont, h("span", { class: "muted small" }, "per blocchi di"), contDays, h("span", { class: "muted small" }, "mattine · 0 = alternare")),
       h("div", { class: "row", style: { marginTop: "8px" } }, numSet("minWeeklyHours", "Ore minime a settimana (media)", 0, 60), numSet("activityHours", "Ore di un'attività", 1, 12),
-        h("label", { class: "field" }, "La generazione parte da", h("input", { type: "date", value: st.generateFrom || "", onchange: async e => { await api.post("/api/settings", { generateFrom: e.target.value }); toast("Salvato"); refresh(); } }))),
+        h("label", { class: "field" }, "La generazione parte da", h("input", { type: "date", value: st.generateFrom || "", onchange: async e => { await api.post("api/settings", { generateFrom: e.target.value }); toast("Salvato"); refresh(); } }))),
       h("div", { class: "row", style: { marginTop: "8px" } }, h("span", {}, "Quanto lasciare libero per il RESPO chi lo fa:"), respo, h("span", { class: "muted small" }, "0 = come gli altri")),
-      h("div", { class: "row", style: { marginTop: "8px" } }, h("label", { class: "field", style: { flex: 1 } }, "Nome del reparto (sugli Excel)", ward), h("button", { class: "btn", onclick: async () => { await api.post("/api/settings", { wardName: ward.value.trim() }); toast("Salvato"); refresh(); } }, "Salva")),
+      h("div", { class: "row", style: { marginTop: "8px" } }, h("label", { class: "field", style: { flex: 1 } }, "Nome del reparto (sugli Excel)", ward), h("button", { class: "btn", onclick: async () => { await api.post("api/settings", { wardName: ward.value.trim() }); toast("Salvato"); refresh(); } }, "Salva")),
     ),
     h("div", { class: "card" }, h("h2", {}, "💾 Dati e backup"),
-      h("p", { class: "muted" }, (S.archive && S.archive.enabled ? "Copia locale dell'archivio condiviso, in: " : "Tutto è salvato su questo computer, in: "), h("code", {}, S.dataDir)),
+      WEBMODE() ? h("p", { class: "muted" }, "I dati sono quelli dell'archivio condiviso su Pylo Hub: li vedono anche i computer collegati.")
+        : h("p", { class: "muted" }, (S.archive && S.archive.enabled ? "Copia locale dell'archivio condiviso, in: " : "Tutto è salvato su questo computer, in: "), h("code", {}, S.dataDir)),
       h("div", { class: "row" },
-        h("button", { class: "btn", onclick: async () => { const r = await api.post("/api/backup/export"); toast("Backup salvato in: " + r.path); } }, "⬇️ Salva un backup"),
+        h("button", { class: "btn", onclick: async () => saveFile(await api.post("api/backup/export"), "Backup") }, "⬇️ Salva un backup"),
         h("button", { class: "btn", onclick: () => restore.click() }, "⬆️ Ripristina un backup"), restore,
-        h("button", { class: "btn", onclick: () => api.post("/api/open-data") }, "📁 Apri la cartella dei dati"),
+        WEBMODE() ? null : h("button", { class: "btn", onclick: () => api.post("api/open-data") }, "📁 Apri la cartella dei dati"),
         h("button", { class: "btn", onclick: () => startTour() }, "▶ Rivedi il giro guidato"))));
-  cont.onchange = async () => { await api.post("/api/settings", { reportoContinuity: +cont.value }); toast("Salvato"); };
+  cont.onchange = async () => { await api.post("api/settings", { reportoContinuity: +cont.value }); toast("Salvato"); };
 }
 
 function restTable(st) {
@@ -1025,7 +1074,7 @@ function restTable(st) {
     return h("tr", {}, h("td", {}, l), h("td", {}, inp(0)), h("td", {}, inp(1)));
   });
   return h("div", {}, h("table", { class: "plain", style: { maxWidth: "640px" } }, h("thead", {}, h("tr", {}, h("th", {}, "Dopo il turno…"), h("th", {}, "giorni a casa prima"), h("th", {}, "giorni a casa dopo"))), h("tbody", {}, rows)),
-    h("div", { class: "row", style: { marginTop: "6px" } }, h("button", { class: "btn", onclick: async () => { await api.post("/api/settings", { rest }); toast("Riposi salvati"); refresh(); } }, "Salva riposi"),
+    h("div", { class: "row", style: { marginTop: "6px" } }, h("button", { class: "btn", onclick: async () => { await api.post("api/settings", { rest }); toast("Riposi salvati"); refresh(); } }, "Salva riposi"),
       h("span", { class: "muted small" }, "Es. notte del sabato: 2 giorni dopo = domenica e lunedì. Notte della domenica: 1 prima (sabato) e 1 dopo (lunedì).")));
 }
 
@@ -1035,7 +1084,7 @@ const fmtRangeD = (a, b) => a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(
 setInterval(async () => {
   if (!S || !S.mobile || !S.mobile.enabled || document.hidden || $("#modal-root").children.length) return;
   try {
-    const M = await api.get("/api/mobile");
+    const M = await api.get("api/mobile");
     if (M.open !== S.mobile.open || (M.lastSync && !S.mobile.lastSync)) { S.mobile = M; route(); }
     else S.mobile = M;
   } catch (e) { /* niente */ }
@@ -1055,12 +1104,12 @@ function mobileBtns(y, m, yearView) {
         if (pub) {
           const v = await modal("Turni sui telefoni", h("p", {}, `I turni di ${nome} sono già sui telefoni e si aggiornano da soli quando li cambi.`),
             [{ label: "Ritira dai telefoni", value: "un", cls: "danger" }, { label: "Avvisa di nuovo il reparto", value: "again" }, { label: "Chiudi", value: null }]);
-          if (v === "un") { await api.post("/api/mobile/unpublish", { month: ym }); toast("Ritirati dai telefoni"); refresh(); }
-          if (v === "again") { await api.post("/api/mobile/publish", { month: ym }); toast("Annuncio inviato"); }
+          if (v === "un") { await api.post("api/mobile/unpublish", { month: ym }); toast("Ritirati dai telefoni"); refresh(); }
+          if (v === "again") { await api.post("api/mobile/publish", { month: ym }); toast("Annuncio inviato"); }
           return;
         }
         if (!(await confirmBox(`Pubblicare i turni di ${nome}?`, "Ogni medico li vede sul telefono (con il PDF e il calendario) e riceve l'annuncio. Da qui in poi i cambi che fai arrivano da soli sui telefoni.", "📱 Pubblica"))) return;
-        await api.post("/api/mobile/publish", { month: ym }); toast(`Turni di ${nome} pubblicati sui telefoni`); refresh();
+        await api.post("api/mobile/publish", { month: ym }); toast(`Turni di ${nome} pubblicati sui telefoni`); refresh();
       } }, pub ? "📱 Sui telefoni ✔" : "📱 Pubblica sui telefoni"));
   }
   return out;
@@ -1071,7 +1120,7 @@ async function openProspetto() {
   const body = h("div", { class: "prosp" });
   let last = null;
   async function draw() {
-    const p = last = await api.post("/api/prospetto", { decisions: dec });
+    const p = last = await api.post("api/prospetto", { decisions: dec });
     const rows = p.items.flatMap(it => (it.decidable && dec[it.id] === "reject") ? [] : it.changes.map(c => h("tr", { class: !c.to && c.slot !== "RESPO" ? "hole" : "" },
       h("td", {}, fmtDate(c.date)), h("td", {}, c.label), h("td", {}, h("s", { class: "muted" }, c.fromName)),
       h("td", {}, c.to ? h("span", { class: "pill orange" }, c.toName) : c.slot === "RESPO" ? "—" : h("span", { class: "pill err" }, "scoperto")),
@@ -1106,7 +1155,7 @@ async function openProspetto() {
   if (v !== "apply") return;
   const undecided = last.items.filter(i => i.decidable && !dec[i.id]).length;
   if (undecided && !(await confirmBox("Alcune richieste non sono decise", `${undecided} richieste senza Approva/Rifiuta restano in attesa: applico solo le altre.`, "Applica"))) return;
-  const r = await busy("Applico i cambi…", () => api.post("/api/prospetto/apply", { decisions: dec }));
+  const r = await busy("Applico i cambi…", () => api.post("api/prospetto/apply", { decisions: dec }));
   toast(`Fatto: ${r.applied} richieste sistemate. I telefoni si aggiornano tra pochi secondi.`);
   refresh();
 }
@@ -1128,10 +1177,10 @@ function archiveCard() {
         h("span", { class: "muted small" }, `versione ${A.rev}` + (A.lastSync ? " · ultimo controllo " + A.lastSync.replace("T", " alle ") : ""))),
       A.notice ? h("p", {}, h("span", { class: "pill warn" }, A.notice)) : null,
       h("div", { class: "row" },
-        h("button", { class: "btn", onclick: async () => { try { await busy("Sincronizzo…", () => api.post("/api/archive/sync")); toast("Sincronizzato"); } finally { refresh(); } } }, "⟳ Sincronizza ora"),
+        h("button", { class: "btn", onclick: async () => { try { await busy("Sincronizzo…", () => api.post("api/archive/sync")); toast("Sincronizzato"); } finally { refresh(); } } }, "⟳ Sincronizza ora"),
         h("button", { class: "btn", onclick: async () => {
           if (!(await confirmBox("Staccare questo computer?", "Da qui in poi i dati restano solo su questo computer; quelli sul server non vengono toccati.", "Stacca"))) return;
-          await api.post("/api/archive/connect", { mode: "off" }); refresh();
+          await api.post("api/archive/connect", { mode: "off" }); refresh();
         } }, "Stacca questo computer")));
     return card;
   }
@@ -1139,11 +1188,11 @@ function archiveCard() {
   return card;
 }
 async function connectArchive() {
-  const I = await busy("Guardo cosa c'è sul server…", () => api.get("/api/archive/info"));
+  const I = await busy("Guardo cosa c'è sul server…", () => api.get("api/archive/info"));
   const when = I.savedAt ? I.savedAt.replace("T", " alle ") : "";
   if (!I.rev) {
     if (!(await confirmBox("Il server è vuoto", "Carico sul server i dati di questo computer: da lì li vedranno tutti gli altri computer collegati.", "Carica i miei dati"))) return;
-    await busy("Carico…", () => api.post("/api/archive/connect", { mode: "local" }));
+    await busy("Carico…", () => api.post("api/archive/connect", { mode: "local" }));
     toast("Archivio condiviso attivo"); return refresh();
   }
   const mode = await modal("Sul server c'è già un archivio", h("div", {},
@@ -1153,7 +1202,7 @@ async function connectArchive() {
     [{ label: "Annulla", value: null }, { label: "Metti i miei sul server", value: "local", cls: "danger" }, { label: "Usa i dati del server", value: "server", cls: "primary" }]);
   if (!mode) return;
   if (mode === "local" && !(await confirmBox("Sostituire l'archivio del server?", "Gli altri computer collegati riceveranno i dati di questo computer.", "Sostituisci", "danger"))) return;
-  await busy("Un attimo…", () => api.post("/api/archive/connect", { mode }));
+  await busy("Un attimo…", () => api.post("api/archive/connect", { mode }));
   toast("Archivio condiviso attivo"); refresh();
 }
 
@@ -1174,12 +1223,12 @@ async function hubSetup() {
       [{ label: "Usa solo su questo computer", value: "skip" }, { label: "Collega", value: "ok", cls: "primary" }], { icon: "☁️" });
     if (v === "skip") {
       if (!(await confirmBox("Usare Pylo senza server?", "I dati resteranno solo su questo computer e i telefoni non vedranno niente di quello che fai qui. Potrai collegarlo più tardi da Impostazioni.", "Sì, solo qui"))) continue;
-      await api.post("/api/hub/setup", { skip: true });
+      await api.post("api/hub/setup", { skip: true });
       return refresh();
     }
     if (v !== "ok") return;                      // chiusa: la richiesta torna al prossimo avvio
     try {
-      const r = await busy("Scarico i dati dal server…", () => api.post("/api/hub/setup", { key: inp.value }));
+      const r = await busy("Scarico i dati dal server…", () => api.post("api/hub/setup", { key: inp.value }));
       if (r.empty) {
         await modal("Sul server non c'è ancora l'archivio", h("p", {}, "La chiave è giusta, ma l'archivio dei turni non è ancora stato caricato. Sul computer dove Pylo ha già i dati: Impostazioni → «☁️ Archivio condiviso» → «Collega questo computer». Poi riapri Pylo qui. Intanto da questo computer non mando niente al server."));
         return refresh();
@@ -1192,16 +1241,33 @@ async function hubSetup() {
   }
 }
 
+// Pylo sul server (iPad): stato dell'archivio condiviso e uscita
+function webCard() {
+  const A = S.archive || {};
+  return h("div", { class: "card" }, h("h2", {}, "☁️ Pylo sul server"),
+    h("p", {}, "Questo è Pylo che gira sul server di casa: lavora sull'archivio condiviso, quindi quello che fai qui lo trovi anche su Pylo nel computer, e viceversa. ",
+      h("span", { class: "muted small" }, "Da qui non ci sono la chat con Pylo e le impostazioni dei telefoni: quelle restano sul computer.")),
+    h("p", {}, h("span", { class: "pill" + (A.error ? " err" : A.pending || !A.enabled ? " warn" : "") },
+      A.error ? A.error : !A.enabled ? "Collegamento all'archivio in corso…" : A.pending ? "Modifiche da mandare al server…" : "Sincronizzato"), " ",
+      A.enabled ? h("span", { class: "muted small" }, `versione ${A.rev}` + (A.lastSync ? " · ultimo controllo " + A.lastSync.replace("T", " alle ") : "")) : null),
+    A.notice ? h("p", {}, h("span", { class: "pill warn" }, A.notice)) : null,
+    h("div", { class: "row" },
+      A.enabled ? h("button", { class: "btn", onclick: async () => { try { await busy("Sincronizzo…", () => api.post("api/archive/sync")); toast("Sincronizzato"); } finally { refresh(); } } }, "⟳ Sincronizza ora") : null,
+      h("button", { class: "btn", onclick: async () => {
+        if (!(await confirmBox("Uscire?", "Per rientrare servirà di nuovo la password.", "Esci"))) return;
+        await api.post("api/web/logout"); location.reload();
+      } }, "🚪 Esci")));
+}
 function mobileCard() {
   const M = S.mobile || {};
-  const set = async patch => { try { await busy("Un attimo…", () => api.post("/api/mobile/settings", patch)); } finally { refresh(); } };
+  const set = async patch => { try { await busy("Un attimo…", () => api.post("api/mobile/settings", patch)); } finally { refresh(); } };
   const card = h("div", { class: "card" }, h("h2", {}, M.enabled && !M.local ? "📱 Pylo Mobile" : "📱 Pylo Mobile (prova in rete locale)"),
     h("label", { class: "switch" }, h("input", { type: "checkbox", checked: !!M.enabled, onchange: e => set({ enabled: e.target.checked }) }),
       h("span", {}, "Attiva la web app per i telefoni dei medici", h("div", { class: "muted small" }, "Turni, calendario, PDF, annunci e richieste (ferie, malattia, Legge 104, desiderata, corsi) sul telefono di ognuno."))));
   if (!M.enabled) return card;
   const resp = h("select", { onchange: e => set({ responsabile: e.target.value }) }, S.doctors.filter(d => d.active).map(d => h("option", { value: d.id, selected: d.id === M.responsabile }, d.name)));
   const invite = async d => {
-    const r = await busy("Preparo il codice…", () => api.post("/api/mobile/invite", { doc: d.id }));
+    const r = await busy("Preparo il codice…", () => api.post("api/mobile/invite", { doc: d.id }));
     const box = h("div", { class: "qr", html: (() => { const q = qrcode(0, "M"); q.addData(r.url); q.make(); return q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }); })() });
     await modal(`Collega il telefono di ${d.name}`, h("div", { class: "row", style: { alignItems: "flex-start", gap: "24px", flexWrap: "wrap" } }, box,
       h("div", { style: { flex: "1 1 280px" } },
@@ -1221,7 +1287,7 @@ function mobileCard() {
     hubBox(M, set),
     M.error ? h("p", {}, h("span", { class: "pill err" }, M.error)) : h("p", { class: "muted small" }, M.lastSync ? "Ultima sincronizzazione: " + M.lastSync.replace("T", " alle ") : "Sincronizzazione in corso…"),
     h("div", { class: "row" }, h("label", { class: "field" }, "Responsabile (approva le richieste e scrive gli annunci)", resp),
-      h("button", { class: "btn", onclick: async () => { try { await busy("Sincronizzo…", () => api.post("/api/mobile/sync")); toast("Sincronizzato"); } finally { refresh(); } } }, "⟳ Sincronizza ora")),
+      h("button", { class: "btn", onclick: async () => { try { await busy("Sincronizzo…", () => api.post("api/mobile/sync")); toast("Sincronizzato"); } finally { refresh(); } } }, "⟳ Sincronizza ora")),
     h("h3", { style: { marginTop: "14px" } }, "Telefoni dei medici"),
     h("div", {}, S.doctors.filter(d => d.active).map(d => {
       const n = (M.linked || {})[d.id] || 0;
@@ -1230,7 +1296,7 @@ function mobileCard() {
         h("button", { class: "btn", onclick: () => invite(d) }, "📲 Collega un telefono"),
         n ? h("button", { class: "btn danger", onclick: async () => {
           if (!(await confirmBox(`Scollegare ${d.name}?`, "I suoi telefoni non vedranno più i turni finché non li ricolleghi con un nuovo codice.", "Scollega", "danger"))) return;
-          await api.post("/api/mobile/revoke", { doc: d.id }); toast("Scollegato"); refresh();
+          await api.post("api/mobile/revoke", { doc: d.id }); toast("Scollegato"); refresh();
         } }, "Scollega") : null);
     })),
     h("p", { class: "muted small", style: { marginTop: "10px" } }, "Mesi sui telefoni: " + ((M.months || []).length ? M.months.map(x => MONTHS[+x.slice(5) - 1].toLowerCase() + " " + x.slice(0, 4)).join(", ") : "nessuno — pubblicali dalla pagina Turni con «📱 Pubblica sui telefoni».")));
@@ -1258,12 +1324,13 @@ function hubBox(M, set) {
 let PYLO_SVG = "";
 const pendingFiles = [];
 async function initPylo() {
-  PYLO_SVG = await (await fetch("/pylo.svg")).text();
+  if (WEBMODE()) { $("#pylo-fab").hidden = true; $("#side-chat").hidden = true; return; }   // dal server niente chat
+  PYLO_SVG = await (await fetch("pylo.svg")).text();
   $$(".pylo-holder").forEach(el => (el.innerHTML = PYLO_SVG));
   $("#pylo-fab").onclick = () => openChat();
   $("#side-chat").onclick = () => openChat();
   $("#chat-close").onclick = () => { $("#chat").hidden = true; $("#pylo-fab").hidden = false; };
-  $("#chat-new").onclick = async () => { if (await confirmBox("Nuova conversazione?", "Pylo dimentica questa conversazione (le modifiche ai turni restano).", "Nuova")) { await api.post("/api/chat/reset"); drawChat(); } };
+  $("#chat-new").onclick = async () => { if (await confirmBox("Nuova conversazione?", "Pylo dimentica questa conversazione (le modifiche ai turni restano).", "Nuova")) { await api.post("api/chat/reset"); drawChat(); } };
   $("#chat-file").onchange = e => { pendingFiles.push(...e.target.files); e.target.value = ""; drawFiles(); };
   const ta = $("#chat-input");
   ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#chat-form").requestSubmit(); } });
@@ -1292,7 +1359,7 @@ function msgEl(m) {
     acts.length ? h("div", { class: "actions" }, acts.map(a => h("span", {}, (a.ok ? "" : "⚠️ ") + (TOOL_LABEL[a.tool] || a.tool)))) : null);
 }
 async function drawChat() {
-  const msgs = await api.get("/api/chat");
+  const msgs = await api.get("api/chat");
   const body = $("#chat-body");
   const sugg = ["Chi è di notte questo fine settimana?", "Filippa vorrebbe libero il 24 dicembre", "Ti allego la griglia guardie di gennaio", "Andrea è in ferie dal 3 al 10 agosto", "Come sono distribuite le notti quest'anno?"];
   body.replaceChildren(
@@ -1328,7 +1395,7 @@ async function sendChat() {
   try {
     const attachments = [];
     for (const f of files) attachments.push({ name: f.name, b64: await fileB64(f) });
-    const r = await api.post("/api/chat", { text, attachments });
+    const r = await api.post("api/chat", { text, attachments });
     if (r.error && !r.reply) toast(r.error, true);
     if (r.changed) { await load(); await route(); toast("Pylo ha aggiornato i dati ✔"); }
   } catch (e) { toast(e.message, true); }
@@ -1389,7 +1456,7 @@ async function openGuide(tab = "Primi passi") {
     h("p", { class: "muted small" }, "Suggerimento: premi ", h("kbd", {}, "F1"), " in qualsiasi momento per riaprire questa guida."));
   draw(tab);
   const v = await modal("Guida all'uso", body, [{ label: "▶ Fammi fare il giro guidato", value: "tour", cls: "primary" }, { label: "Chiudi", value: null }], { icon: "❓" });
-  if (!S.settings.guideSeen) api.post("/api/settings", { guideSeen: true }).then(load);
+  if (!S.settings.guideSeen) api.post("api/settings", { guideSeen: true }).then(load);
   if (v === "tour") startTour();
 }
 const TOUR = [
@@ -1443,7 +1510,7 @@ $("#help-btn").onclick = () => openGuide();
 // archivio condiviso: se un altro computer ha cambiato i dati, la pagina si ricarica (non mentre è aperta una finestra)
 const ping = async () => {
   try {
-    const r = await (await fetch("/api/ping")).json();
+    const r = await (await fetch("api/ping")).json();
     if (S && r.dataRev !== undefined && S.dataRev !== undefined && r.dataRev !== S.dataRev && !$("#modal-root").children.length) {
       await refresh(); toast("Turni aggiornati da un altro computer");
     }
@@ -1455,13 +1522,13 @@ ping();
   await load();
   if (S.browserMode) $("#side-foot").after(h("button", { class: "btn", style: { margin: "6px" }, onclick: async () => {
     if (!(await confirmBox("Chiudere Pylo?", "Pylo si chiude; i dati sono già salvati.", "Chiudi"))) return;
-    await api.post("/api/quit"); document.body.innerHTML = "<p style='padding:40px;font:18px sans-serif'>Pylo è chiuso. Puoi chiudere questa pagina.</p>";
+    await api.post("api/quit"); document.body.innerHTML = "<p style='padding:40px;font:18px sans-serif'>Pylo è chiuso. Puoi chiudere questa pagina.</p>";
   } }, "⏻ Chiudi Pylo"));
   await initPylo();
   if (!location.hash) location.hash = "#/turni";
   await route();
   await hubSetup();
   const ap = new URLSearchParams(location.hash.split("?")[1] || "").get("apri");
-  if (ap === "chat") openChat(); else if (ap === "guida") openGuide();
+  if (ap === "chat" && !WEBMODE()) openChat(); else if (ap === "guida") openGuide();
   else if (!S.settings.guideSeen) setTimeout(() => openGuide(), 500);
 })();

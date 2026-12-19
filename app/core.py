@@ -682,7 +682,7 @@ CNT_KEYS = ["RESPO", "R1", "R2", "P", "PP", "FG", "FM", "FP", "N1", "N3", "NFER"
 
 
 def _empty_counts(docs):
-    return {d["id"]: {k: 0 for k in CNT_KEYS} | {"_m": {}, "_last": {}} for d in docs}
+    return {d["id"]: {**{k: 0 for k in CNT_KEYS}, "_m": {}, "_last": {}} for d in docs}     # niente dict | dict: sul NAS c'è Python 3.8
 
 
 def _count_row(counts, row, d, settings):
